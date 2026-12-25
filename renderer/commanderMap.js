@@ -13,6 +13,9 @@
   const MAX_TACTICAL_ZOOM = 3.6;
   const MIN_ZOOM = 0.45;
   const MAGNETIC_HIT_PX = 24;
+  const NEARBY_PRIMARY_RAD = 135;
+  const NEARBY_FALLBACK_RAD = 240;
+  const MAX_RALLY_BOTS = 12;
 
   const FACTION_COLORS = ["#ef4444", "#3b82f6", "#f59e0b", "#a855f7", "#10b981"];
   const SQUAD_PALETTE = [
@@ -177,6 +180,8 @@
       // FX Ripples & Pings
       this.ripples = [];
       this.pings = [];
+      this.rallyBeams = [];
+      this.viewOnly = false;
 
       this._rafId = 0;
       this._lastFrameTs = 0;
@@ -243,10 +248,11 @@
       }
     }
 
-    openMatch({ room, myId, gameId, botsPalette = {} }) {
+    openMatch({ room, myId, gameId, botsPalette = {}, viewOnly = false }) {
       this.room = room;
       this.myId = myId;
       this.botsPalette = botsPalette || {};
+      this.viewOnly = Boolean(viewOnly);
       this.active = true;
       this._myReady = false;
       this._didAutoFocus = false;
@@ -262,6 +268,7 @@
       this.hotspots = [];
       this.ripples = [];
       this.pings = [];
+      this.rallyBeams = [];
       this.brushMode = false;
       this.activeStance = "attack_move";
       this._sentCombatGameId = "";
@@ -273,6 +280,7 @@
       this._hideLiveFrame();
       this._syncBrushUI();
       this._syncStanceUI();
+      this._syncObserverModeUI();
       document.getElementById("cmd-detent-hint")?.classList.add("hidden");
       document.getElementById("cmd-victory-modal")?.classList.add("hidden");
 
@@ -338,20 +346,49 @@
       document.getElementById("cmd-detent-hint")?.classList.add("hidden");
     }
 
+    _syncObserverModeUI() {
+      const screen = document.getElementById("screen-commander-battle");
+      const obsBar = document.getElementById("cmd-observer-bar");
+      const hint = document.getElementById("cmd-hint-text");
+      if (screen) screen.classList.toggle("observer-mode", this.viewOnly);
+      if (obsBar) obsBar.classList.toggle("hidden", !this.viewOnly);
+      if (hint) {
+        hint.textContent = this.viewOnly
+          ? "Chế độ Quan Sát · Kéo trái: Di chuyển bản đồ · Đúp chuột bot: Xem cận cảnh · G: Bản đồ"
+          : "Trái: Chọn / Đưa quân · Giữ Phải: Menu lệnh · Shift+Kéo Phải: Vẽ đội hình · Đúp chuột: Cận cảnh · G: Bản đồ";
+      }
+    }
+
+    _getFactionColor(teamId) {
+      const f = this.room?.factions?.find((x) => x.id === teamId);
+      return f?.color || FACTION_COLORS[((Number(teamId) || 1) - 1) % FACTION_COLORS.length] || "#3b82f6";
+    }
+
+    _getFactionName(teamId) {
+      const f = this.room?.factions?.find((x) => x.id === teamId);
+      return f?.name || `Phe ${teamId || 1}`;
+    }
+
     /* ============================================================
        EMBEDDED LIVE SURVEV SPECTATE BRIDGE (TIER 3)
        ============================================================ */
     async enterSpectate(playerId = 0) {
       if (!this.active || !this.view) return;
-      const myAlive = this._getMyAllies();
+      const pool = this.viewOnly ? (this.view.allies || []) : this._getMyAllies();
       let target = playerId > 0
-        ? myAlive.find((a) => a.id === playerId)
-        : (this._getSelectedAllies()[0] || myAlive[0]);
+        ? ((this.view.allies || []).find((a) => a.id === playerId) || pool.find((a) => a.id === playerId))
+        : (this._getSelectedAllies()[0] || pool[0]);
       if (!target) {
-        // Fallback to any living ally in our faction
         target = (this.view.allies || [])[0];
       }
       if (!target) return;
+
+      // Clear single-unit selection when entering Live Spectate so direct clicks rally nearby bots immediately
+      if (!this.viewOnly && this.selectedUnitIds.size === 1) {
+        this.selectedUnitIds.clear();
+        this._updateHud();
+        this._renderSquadDock();
+      }
 
       if (this.viewMode === "map") {
         this._savedOverviewCam = { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom };
@@ -446,7 +483,7 @@
     }
 
     stepSpectate(dir = 1) {
-      const list = this._getMyAllies().length ? this._getMyAllies() : (this.view?.allies || []);
+      const list = (!this.viewOnly && this._getMyAllies().length) ? this._getMyAllies() : (this.view?.allies || []);
       if (!list.length) return;
       const curId = this.liveCam?.activePlayerId || this.spectateTargetId;
       let idx = list.findIndex((a) => a.id === curId);
@@ -459,6 +496,13 @@
       }
       this._updateSpectateBar();
       if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
+    }
+
+    spectateKillLeader() {
+      const list = this.view?.allies || [];
+      if (!list.length) return;
+      const best = [...list].sort((a, b) => (b.kills || 0) - (a.kills || 0) || (b.health || 0) - (a.health || 0))[0];
+      if (best) void this.enterSpectate(best.id);
     }
 
     _getSpectatedPos() {
@@ -522,6 +566,10 @@
       this.view = view;
       this.mapW = view.mapWidth || 960;
       this.mapH = view.mapHeight || 960;
+      if (view.observerOnly && !this.viewOnly) {
+        this.viewOnly = true;
+        this._syncObserverModeUI();
+      }
 
       if (view.mapLayout) {
         this._renderTerrainCache(view.mapLayout);
@@ -668,6 +716,45 @@
     }
 
     _rebuildBotSquads() {
+      if (this.viewOnly) {
+        const byTeam = new Map();
+        for (const a of this.view?.allies || []) {
+          const tid = a.teamId || 1;
+          if (!byTeam.has(tid)) byTeam.set(tid, []);
+          byTeam.get(tid).push(a);
+        }
+        const tids = [...byTeam.keys()].sort((x, y) => x - y);
+        this.squads = tids.map((tid) => {
+          const units = byTeam.get(tid);
+          const avgHp = units.reduce((s, u) => s + (u.health || 0), 0) / Math.max(1, units.length);
+          const kills = units.reduce((s, u) => s + (u.kills || 0), 0);
+          const inCombat = units.some((u) => u.recentlyFired);
+          const cx = units.reduce((s, u) => s + u.pos.x, 0) / Math.max(1, units.length);
+          const cy = units.reduce((s, u) => s + u.pos.y, 0) / Math.max(1, units.length);
+          const best = [...units].sort((a, b) => (b.kills || 0) - (a.kills || 0))[0] || units[0];
+          return {
+            key: `team_${tid}`,
+            teamId: tid,
+            label: this._getFactionName(tid),
+            color: this._getFactionColor(tid),
+            groupNum: 0,
+            units,
+            unitIds: units.map((u) => u.botUnitId || String(u.id)),
+            alive: units.length,
+            kills,
+            avgHp: Math.round(avgHp),
+            inCombat,
+            marching: false,
+            holding: false,
+            selected: false,
+            centroid: { x: cx, y: cy },
+            leadId: best?.id || 0,
+          };
+        });
+        this._renderSquadDock();
+        return;
+      }
+
       const myAllies = this._getMyAllies();
       const map = new Map();
       for (const a of myAllies) {
@@ -729,7 +816,9 @@
 
       dock.innerHTML = this.squads.map((sq) => {
         const stCls = sq.inCombat ? "combat" : sq.holding ? "hold" : sq.marching ? "march" : "";
-        const stTxt = sq.inCombat ? "🔥 Giao tranh" : sq.holding ? "🛡 Cố thủ" : sq.marching ? "➡ Hành quân" : "AI tự do";
+        const stTxt = this.viewOnly
+          ? (sq.inCombat ? `🔥 ${sq.kills || 0} Kills` : `${sq.kills || 0} Kills`)
+          : (sq.inCombat ? "🔥 Giao tranh" : sq.holding ? "🛡 Cố thủ" : sq.marching ? "➡ Hành quân" : "AI tự do");
         return `<div class="cmd-squad-card${sq.selected ? " selected" : ""}" data-sqkey="${escapeHtml(sq.key)}" style="--sq-color:${escapeHtml(sq.color)}">
           <div class="cmd-sq-top">
             <div class="cmd-sq-title">
@@ -758,8 +847,10 @@
           const sq = this.squads.find((s) => s.key === key);
           if (!sq) return;
           const now = performance.now();
-          if (!e.shiftKey) this.selectedUnitIds.clear();
-          sq.unitIds.forEach((id) => this.selectedUnitIds.add(id));
+          if (!this.viewOnly) {
+            if (!e.shiftKey) this.selectedUnitIds.clear();
+            sq.unitIds.forEach((id) => this.selectedUnitIds.add(id));
+          }
           if (this.lastClickTarget.kind === "squad" && this.lastClickTarget.id === key && now - this.lastClickTarget.ts < 380) {
             void this.enterSpectate(sq.leadId);
           } else if (this.viewMode === "map") {
@@ -1169,12 +1260,120 @@
       if (action === "rally_spectate") {
         const pos = this._getSpectatedPos();
         if (!pos) return;
-        const positions = this._computeGridPositions(pos.x, pos.y, selected.length, "normal");
-        this._issueMoveOrDeploy(positions, "force_march", "VIỆN BINH!", "#4ef2e4");
+        if (this.selectedUnitIds.size > 1) {
+          const positions = this._computeGridPositions(pos.x, pos.y, selected.length, "normal");
+          this._issueMoveOrDeploy(positions, "force_march", "VIỆN BINH!", "#4ef2e4");
+        } else {
+          this._rallyNearbyAlliesTo(pos.x, pos.y, null);
+        }
         return;
       }
       this.activeStance = action === "force_march" ? "force_march" : "attack_move";
       this._syncStanceUI();
+    }
+
+    /**
+     * Selects nearby living, non-downed bots owned by this commander using tactical scoring:
+     * distance + closeCombatPenalty (+45 if enemy < 20u on same layer) + holdPenalty (+65 if stance==="hold").
+     */
+    _selectNearbyReinforcements(wx, wy) {
+      const candidates = this._getMyAllies().filter((a) => !a.downed && a.health > 0);
+      if (!candidates.length) return [];
+      const enemies = this.view?.visibleEnemies || [];
+      const specId = this.liveCam?.activePlayerId || this.spectateTargetId;
+
+      const scored = candidates.map((a) => {
+        const sp = this._getSmoothUnitPos(a);
+        const dist = Math.hypot(sp.x - wx, sp.y - wy);
+        let penalty = 0;
+        if (a.order?.stance === "hold") penalty += 65;
+        for (let i = 0; i < enemies.length; i++) {
+          const e = enemies[i];
+          if ((e.layer || 0) !== (a.layer || 0)) continue;
+          const ep = this._getSmoothEnemyPos(e);
+          if (Math.hypot(ep.x - sp.x, ep.y - sp.y) < 20) {
+            penalty += 45;
+            break;
+          }
+        }
+        return { unit: a, sp, dist, score: dist + penalty, isSpec: a.id === specId };
+      });
+      scored.sort((a, b) => a.score - b.score);
+
+      let picked = scored.filter((s) => s.dist <= NEARBY_PRIMARY_RAD).slice(0, MAX_RALLY_BOTS);
+      if (picked.length < 3) {
+        picked = scored.filter((s) => s.dist <= NEARBY_FALLBACK_RAD).slice(0, 6);
+      }
+      if (picked.length === 0) {
+        picked = scored.slice(0, 4);
+      }
+      // Ensure spectated bot is included when owned by me and nearby
+      const specEntry = scored.find((s) => s.isSpec && s.dist <= NEARBY_PRIMARY_RAD);
+      if (specEntry && !picked.some((p) => p.unit.id === specEntry.unit.id)) {
+        if (picked.length >= MAX_RALLY_BOTS) picked.pop();
+        picked.push(specEntry);
+      }
+      return picked;
+    }
+
+    _rallyNearbyAlliesTo(wx, wy, enemyHit = null) {
+      if (this.viewOnly || !this.view) return;
+      const picked = this._selectNearbyReinforcements(wx, wy);
+      if (!picked.length) {
+        this.callbacks.onToast?.("Không còn bot đồng minh nào gần đây.", "");
+        return;
+      }
+      const targetX = enemyHit ? this._getSmoothEnemyPos(enemyHit).x : wx;
+      const targetY = enemyHit ? this._getSmoothEnemyPos(enemyHit).y : wy;
+      const positions = this._computeGridPositions(targetX, targetY, picked.length, enemyHit ? "tight" : "normal");
+      const baseOrderId = this.orderSeq++;
+      const unitIds = picked.map((p) => p.unit.botUnitId);
+      const unitOrders = picked.map((p, i) => ({
+        botUnitId: p.unit.botUnitId,
+        orderId: baseOrderId,
+        stance: "attack_move",
+        x: positions[i % positions.length].x,
+        y: positions[i % positions.length].y,
+        radius: 10,
+      }));
+      const summaryOrder = {
+        orderId: baseOrderId,
+        stance: "attack_move",
+        x: Math.round(targetX * 10) / 10,
+        y: Math.round(targetY * 10) / 10,
+        radius: 10,
+      };
+      this.callbacks.onIssueOrder?.({ unitIds, order: summaryOrder, unitOrders });
+      this.callbacks.sendWs?.({
+        type: "commander_ping",
+        kind: enemyHit ? "attack" : "rally",
+        x: Math.round(targetX * 10) / 10,
+        y: Math.round(targetY * 10) / 10,
+      });
+
+      const now = performance.now();
+      const col = enemyHit ? "#ef4444" : "#4ef2e4";
+      this.ripples.push({
+        x: targetX,
+        y: targetY,
+        color: col,
+        bornAt: now,
+        ttl: 1150,
+        maxR: 40,
+        label: enemyHit ? `🎯 TẬP TRUNG HỖ TRỢ (+${picked.length} BOT)` : `📣 CHI VIỆN (+${picked.length} BOT)`,
+      });
+      for (const p of picked) {
+        this.rallyBeams.push({
+          fromX: p.sp.x,
+          fromY: p.sp.y,
+          toX: targetX,
+          toY: targetY,
+          color: col,
+          bornAt: now,
+          ttl: 2200,
+        });
+      }
+      if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
     }
 
     _jumpToHotspot() {
@@ -1395,34 +1594,36 @@
           if (this.brushMode) { this.brushMode = false; this._syncBrushUI(); }
           else if (this.viewMode === "spectate") this.exitSpectateToMap({ centerOnLiveCam: false });
           else { this.selectedUnitIds.clear(); this._updateHud(); this._renderSquadDock(); }
-        } else if (k === "b" && this.view?.phase === "deployment") {
+        } else if (k === "k") {
+          this.spectateKillLeader();
+        } else if (k === "b" && !this.viewOnly && this.view?.phase === "deployment") {
           this.brushMode = !this.brushMode;
           this._syncBrushUI();
         } else if (k === "tab" || k === "q" || k === "e") {
-          if (this.viewMode === "spectate") {
+          if (this.viewMode === "spectate" || this.viewOnly) {
             e.preventDefault();
             this.stepSpectate(k === "q" ? -1 : 1);
           }
-        } else if (k === "f" && this.viewMode === "spectate") {
+        } else if (!this.viewOnly && k === "f" && this.viewMode === "spectate") {
           this._issueQuickStance("rally_spectate");
-        } else if (k === "r" && this.view?.phase === "combat") {
+        } else if (!this.viewOnly && k === "r" && this.view?.phase === "combat") {
           this._issueQuickStance("retreat");
-        } else if (k === "h" && this.view?.phase === "combat") {
+        } else if (!this.viewOnly && k === "h" && this.view?.phase === "combat") {
           this._issueQuickStance("hold");
-        } else if (k === "m" && this.view?.phase === "combat") {
+        } else if (!this.viewOnly && k === "m" && this.view?.phase === "combat") {
           this._issueQuickStance("force_march");
-        } else if (k === "x" && this.view?.phase === "combat") {
+        } else if (!this.viewOnly && k === "x" && this.view?.phase === "combat") {
           this._issueQuickStance("free");
-        } else if (k === "v") {
+        } else if (!this.viewOnly && k === "v") {
           const w = this.screenToWorld(this.pointerScreen.x, this.pointerScreen.y);
           this.openRadial(this.pointerScreen.x, this.pointerScreen.y, w.x, w.y);
-        } else if (e.ctrlKey && k === "a") {
+        } else if (!this.viewOnly && e.ctrlKey && k === "a") {
           e.preventDefault();
           this.selectedUnitIds.clear();
           for (const a of this._getMyAllies()) this.selectedUnitIds.add(a.botUnitId);
           this._updateHud();
           this._renderSquadDock();
-        } else if (["1", "2", "3", "4", "5"].includes(k)) {
+        } else if (!this.viewOnly && ["1", "2", "3", "4", "5"].includes(k)) {
           const num = Number(k);
           if (e.ctrlKey || e.metaKey) {
             e.preventDefault();
@@ -1453,6 +1654,7 @@
           this.pointerScreen = { x: sx, y: sy };
 
           if (e.button === 2) {
+            if (this.viewOnly) return;
             if (e.shiftKey && this.selectedUnitIds.size > 0) {
               this.dragMode = "formation";
               this.dragStart = { x: sx, y: sy };
@@ -1478,6 +1680,15 @@
           }
 
           if (e.button === 0) {
+            if (this.viewOnly) {
+              // Observer Mode: left-drag pans map smoothly; quick click triggers double-click spectate
+              this.dragMode = "pan";
+              this.dragStart = { x: e.clientX, y: e.clientY };
+              this.dragCur = { x: sx, y: sy };
+              this._obsClickStart = { x: sx, y: sy, moved: false };
+              this.panCamStart = { x: this.cam.x, y: this.cam.y };
+              return;
+            }
             // Paint Brush Deploy Mode
             if (this.brushMode && this.view?.phase === "deployment" && this.selectedUnitIds.size > 0) {
               this.dragMode = "brush";
@@ -1548,7 +1759,9 @@
               this.brushPoints.push(w);
             }
           } else {
-            this.hoverBot = this._findNearestMyAllyScreen(sx, sy, MAGNETIC_HIT_PX);
+            this.hoverBot = this.viewOnly
+              ? this._findNearestAnyPlayerScreen(sx, sy, MAGNETIC_HIT_PX)
+              : this._findNearestMyAllyScreen(sx, sy, MAGNETIC_HIT_PX);
           }
         });
 
@@ -1565,6 +1778,13 @@
           if (!this.dragMode) return;
 
           if (this.dragMode === "pan") {
+            if (this.viewOnly && this._obsClickStart) {
+              const d = Math.hypot(e.clientX - this.dragStart.x, e.clientY - this.dragStart.y);
+              if (d <= 6) {
+                this._handleLeftClick(this._obsClickStart.x, this._obsClickStart.y, e.shiftKey, e.ctrlKey || e.metaKey);
+              }
+              this._obsClickStart = null;
+            }
             this.dragMode = null;
             return;
           }
@@ -1755,6 +1975,18 @@
         btn.addEventListener("click", () => this._issueQuickStance(btn.dataset.cmdAction));
       });
 
+      // Observer Bottom Bar
+      document.querySelectorAll("[data-obs-action]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const act = btn.dataset.obsAction;
+          if (act === "hotspot") this._jumpToHotspot();
+          else if (act === "kill_leader") this.spectateKillLeader();
+          else if (act === "prev") this.stepSpectate(-1);
+          else if (act === "next") this.stepSpectate(1);
+          else if (act === "toggle_map") this.toggleSpectateMode();
+        });
+      });
+
       // Control groups 1..5
       document.querySelectorAll("#cmd-groups-bar .cg-btn").forEach((btn) => {
         btn.addEventListener("click", (e) => {
@@ -1849,9 +2081,45 @@
       if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
     }
 
-    // LEFT CLICK = Select bot/banner, double-click Spectate, OR move selected units to ground/enemy target
+    _findNearestAnyPlayerScreen(sx, sy, maxPx) {
+      let best = null;
+      let bestD = maxPx;
+      for (const a of this.view?.allies || []) {
+        const sp = this._getSmoothUnitPos(a);
+        const sc = this.worldToScreen(sp.x, sp.y);
+        const d = Math.hypot(sc.x - sx, sc.y - sy);
+        if (d < bestD) { bestD = d; best = a; }
+      }
+      return best;
+    }
+
+    // LEFT CLICK = Select / Spectate / Move / Tier 3 Direct Nearby Rally
     _handleLeftClick(sx, sy, additive, ctrlSelectType) {
       const now = performance.now();
+
+      // Observer Mode: click/double-click ANY faction banner or bot to enter Live Spectate
+      if (this.viewOnly) {
+        if (this.viewMode === "map" && this.cam.zoom < TIER1_MAX_ZOOM + 0.1) {
+          const bn = this._findBannerAt(sx, sy);
+          if (bn) {
+            if (this.lastClickTarget.kind === "banner" && this.lastClickTarget.id === bn.squad.key && now - this.lastClickTarget.ts < 360) {
+              void this.enterSpectate(bn.leadId);
+            }
+            this.lastClickTarget = { kind: "banner", id: bn.squad.key, ts: now };
+            return;
+          }
+        }
+        const anyHit = this._findNearestAnyPlayerScreen(sx, sy, MAGNETIC_HIT_PX);
+        if (anyHit) {
+          if (this.lastClickTarget.kind === "unit" && this.lastClickTarget.id === String(anyHit.id) && now - this.lastClickTarget.ts < 360) {
+            void this.enterSpectate(anyHit.id);
+            this.lastClickTarget = { kind: "", id: "", ts: 0 };
+            return;
+          }
+          this.lastClickTarget = { kind: "unit", id: String(anyHit.id), ts: now };
+        }
+        return;
+      }
 
       // 1. Check Tier 1 Squad Cluster Banners first
       if (this.viewMode === "map" && this.cam.zoom < TIER1_MAX_ZOOM + 0.1) {
@@ -1879,6 +2147,13 @@
           this.lastClickTarget = { kind: "", id: "", ts: 0 };
           return;
         }
+        if (this.viewMode === "spectate" && this.view?.phase === "combat" && this.selectedUnitIds.size <= 1) {
+          // Single-click directly on a bot while spectating: record for double-click AND call nearby reinforcements to assist it!
+          const sp = this._getSmoothUnitPos(hit);
+          this._rallyNearbyAlliesTo(sp.x, sp.y, null);
+          this.lastClickTarget = { kind: "unit", id: hit.botUnitId, ts: now };
+          return;
+        }
         if (ctrlSelectType) {
           const base = baseBotLabel(hit);
           if (!additive) this.selectedUnitIds.clear();
@@ -1896,7 +2171,27 @@
         return;
       }
 
-      // 3. Ground / Enemy click with units selected -> move or focus target immediately!
+      // 3. Tier 3 Live Spectate direct click -> Smart Nearby Bot Support & Rally!
+      if (this.viewMode === "spectate" && this.view?.phase === "combat") {
+        const enemyHit = this._findNearestEnemyScreen(sx, sy, MAGNETIC_HIT_PX);
+        if (this.selectedUnitIds.size > 1) {
+          if (enemyHit) {
+            const ep = this._getSmoothEnemyPos(enemyHit);
+            const positions = this._computeGridPositions(ep.x, ep.y, this.selectedUnitIds.size, "tight");
+            this._issueMoveOrDeploy(positions, "attack_move", `TẬP TRUNG: ${enemyHit.botLabel || enemyHit.name}`, "#ef4444");
+          } else {
+            const w = this.screenToWorld(sx, sy);
+            const positions = this._computeGridPositions(w.x, w.y, this.selectedUnitIds.size, this.deploySpacing);
+            this._issueMoveOrDeploy(positions, this.activeStance);
+          }
+        } else {
+          const w = this.screenToWorld(sx, sy);
+          this._rallyNearbyAlliesTo(w.x, w.y, enemyHit);
+        }
+        return;
+      }
+
+      // 4. Map mode ground / enemy click with units selected -> move or focus target immediately!
       if (this.selectedUnitIds.size > 0) {
         const enemyHit = this._findNearestEnemyScreen(sx, sy, MAGNETIC_HIT_PX);
         if (enemyHit && this.view?.phase === "combat") {
@@ -2102,8 +2397,10 @@
         const tl = this.worldToScreen(0, this.mapH);
         const br = this.worldToScreen(this.mapW, 0);
         ctx.drawImage(this.terrainCanvas, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
-        this._renderFogCanvas(now, 66);
-        ctx.drawImage(this.fogCanvas, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+        if (!this.viewOnly) {
+          this._renderFogCanvas(now, 66);
+          ctx.drawImage(this.fogCanvas, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+        }
       }
 
       const v = this.view;
@@ -2316,11 +2613,13 @@
         const p = this.worldToScreen(sp.x, sp.y);
         if (p.x < -60 || p.x > w + 60 || p.y < -60 || p.y > h + 60) continue;
 
-        const isMine = a.commanderId === this.myId;
+        const isMine = !this.viewOnly && a.commanderId === this.myId;
         const isSel = isMine && this.selectedUnitIds.has(a.botUnitId);
         const isHover = this.hoverBot && this.hoverBot.id === a.id;
         const isDetent = this.detentBot && this.detentBot.id === a.id;
-        const sqColor = isMine ? this._getSquadColor(baseBotLabel(a)) : myFactionColor;
+        const sqColor = this.viewOnly
+          ? this._getFactionColor(a.teamId || 1)
+          : (isMine ? this._getSquadColor(baseBotLabel(a)) : myFactionColor);
 
         if (isOverlayOnly) {
           // Draw crisp tactical selection/tag rings around real WebGL players
@@ -2609,6 +2908,26 @@
         ctx.restore();
       }
 
+      // Animated incoming rally beams (shows nearby bots converging on Live Spectate click!)
+      this.rallyBeams = this.rallyBeams.filter((rb) => now - rb.bornAt < rb.ttl);
+      if (this.rallyBeams.length > 0) {
+        ctx.save();
+        ctx.setLineDash([7, 6]);
+        ctx.lineWidth = 2.4;
+        for (const rb of this.rallyBeams) {
+          const t = (now - rb.bornAt) / rb.ttl;
+          const p1 = this.worldToScreen(rb.fromX, rb.fromY);
+          const p2 = this.worldToScreen(rb.toX, rb.toY);
+          ctx.globalAlpha = (1 - t) * 0.85;
+          ctx.strokeStyle = rb.color || "#4ef2e4";
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       // Ripples & Team Pings
       this.ripples = this.ripples.filter((rp) => now - rp.bornAt < rp.ttl);
       for (const rp of this.ripples) {
@@ -2708,14 +3027,16 @@
       if (now - this._lastMinimapTs < 66) return;
       this._lastMinimapTs = now;
 
-      if (this._isLiveCamActive()) {
+      if (!this.viewOnly && this._isLiveCamActive()) {
         this._renderFogCanvas(now, 166);
       }
       const mw = this.minimap.width;
       const mh = this.minimap.height;
       const ctx = this.mctx;
       ctx.drawImage(this._minimapTerrainCanvas || this.terrainCanvas, 0, 0, mw, mh);
-      ctx.drawImage(this.fogCanvas, 0, 0, mw, mh);
+      if (!this.viewOnly) {
+        ctx.drawImage(this.fogCanvas, 0, 0, mw, mh);
+      }
 
       const v = this.view;
       if (!v) return;
@@ -2731,7 +3052,9 @@
       }
       for (const a of v.allies || []) {
         const sp = this._getSmoothUnitPos(a);
-        ctx.fillStyle = a.commanderId === this.myId ? this._getSquadColor(baseBotLabel(a)) : "#3b82f6";
+        ctx.fillStyle = this.viewOnly
+          ? this._getFactionColor(a.teamId || 1)
+          : (a.commanderId === this.myId ? this._getSquadColor(baseBotLabel(a)) : "#3b82f6");
         ctx.fillRect(sp.x * sx - 1.5, mh - sp.y * sy - 1.5, 3, 3);
       }
       for (const e of v.visibleEnemies || []) {

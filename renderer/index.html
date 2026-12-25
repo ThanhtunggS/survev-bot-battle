@@ -483,6 +483,7 @@
             <div class="match-actions">
               <button class="btn-cyan sfx-hover" id="btn-open-spectate">Xem Trực Tiếp</button>
               <button class="btn-danger sfx-hover" id="btn-stop-local-bots">Dừng Bot Của Tôi</button>
+              <button class="btn-danger sfx-hover" id="btn-match-resign">Đầu Hàng</button>
             </div>
           </div>
           <div class="live-factions-bars" id="live-factions-bars"></div>
@@ -522,7 +523,7 @@
         <div class="cmd-top-actions">
           <span class="cmd-tier-badge" id="cmd-tier-badge">VỆ TINH</span>
           <button class="prep-chip sfx-hover" id="btn-cmd-spectate" title="Chuyển giữa Bản đồ lớn và Cận cảnh (Phím G)">[G] Cận Cảnh</button>
-          <button class="btn-ghost-sm sfx-hover" id="btn-cmd-leave">Rời trận</button>
+          <button class="cmd-resign-btn sfx-hover" id="btn-cmd-leave" title="Đầu hàng và thoát trận">Đầu Hàng</button>
         </div>
       </div>
 
@@ -589,6 +590,29 @@
           <button class="cg-btn" data-cg="3" title="Phím 3 (Ctrl+3 để lưu)">3</button>
           <button class="cg-btn" data-cg="4" title="Phím 4 (Ctrl+4 để lưu)">4</button>
           <button class="cg-btn" data-cg="5" title="Phím 5 (Ctrl+5 để lưu)">5</button>
+        </div>
+        <div class="cmd-observer-bar hidden" id="cmd-observer-bar">
+          <span class="cmd-obs-status" id="cmd-observer-bot-status">Chế độ Quan Sát · Bot cục bộ: 0 đang chạy</span>
+          <button class="cmd-stance-btn accent sfx-hover" data-obs-action="hotspot" title="Nhảy tới điểm nóng giao tranh (Space)">[Space] Điểm Nóng</button>
+          <button class="cmd-stance-btn sfx-hover" data-obs-action="kill_leader" title="Xem bot nhiều kill nhất (K)">[K] Kill Leader</button>
+          <button class="cmd-stance-btn sfx-hover" data-obs-action="prev" title="Bot trước (Q)">[Q] Trước</button>
+          <button class="cmd-stance-btn sfx-hover" data-obs-action="next" title="Bot sau (E)">[E] Sau</button>
+          <button class="cmd-stance-btn map sfx-hover" data-obs-action="toggle_map" title="Đổi giữa Bản đồ toàn cảnh và Cận cảnh (G)">[G] Bản Đồ / Cận Cảnh</button>
+        </div>
+      </div>
+
+      <!-- Resign / Leave Match Confirmation Modal -->
+      <div class="modal-backdrop hidden" id="cmd-resign-modal">
+        <div class="modal-card game-modal compact-modal">
+          <div class="modal-header">
+            <h3>XÁC NHẬN ĐẦU HÀNG / THOÁT TRẬN</h3>
+            <button class="modal-close-btn sfx-hover" id="btn-cmd-resign-close">✕</button>
+          </div>
+          <p style="line-height:1.55;">Toàn bộ bot đang chạy trên máy của bạn sẽ dừng lại và bạn sẽ rời khỏi trận đấu này.</p>
+          <div class="modal-actions">
+            <button class="btn-ghost sfx-hover" id="btn-cmd-resign-cancel">Hủy</button>
+            <button class="btn-danger sfx-hover" id="btn-cmd-resign-confirm">Đầu Hàng &amp; Thoát</button>
+          </div>
         </div>
       </div>
 

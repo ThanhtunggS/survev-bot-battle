@@ -400,29 +400,31 @@ function connectPresenceSocket() {
           state.room = null;
         }
         break;
-      case "match_found":
+      case "match_found": {
         sfx.play("start");
         state.room = msg.room;
-        if (msg.battleMode === "commander" || msg.room?.battleMode === "commander") {
-          toast("Đã tìm thấy đối thủ Commander! Đang vào pha dàn trận 2 phút...", "ok");
-          navigateTo("commander-battle");
-          const palette = {};
-          for (const b of state.bots) {
-            palette[botDisplayName(b)] = b.color || "#0ac8b9";
-            if (b.name) palette[b.name] = b.color || "#0ac8b9";
-          }
-          window.CommanderMap?.openMatch({
-            room: state.room,
-            myId: state.settings.commanderId,
-            gameId: msg.room?.match?.gameId || "",
-            botsPalette: palette,
-          });
-        } else {
-          toast("Đã tìm thấy đối thủ! Đang vào trận 60 vs 60...", "ok");
-          renderRoom();
-          navigateTo("room");
+        const isCmd = msg.battleMode === "commander" || msg.room?.battleMode === "commander";
+        toast(
+          isCmd
+            ? "Đã tìm thấy đối thủ Commander! Đang vào pha dàn trận 2 phút..."
+            : "Đã tìm thấy đối thủ! Đang vào chiến trường...",
+          "ok",
+        );
+        navigateTo("commander-battle");
+        const palette = {};
+        for (const b of state.bots) {
+          palette[botDisplayName(b)] = b.color || "#0ac8b9";
+          if (b.name) palette[b.name] = b.color || "#0ac8b9";
         }
+        window.CommanderMap?.openMatch({
+          room: state.room,
+          myId: state.settings.commanderId,
+          gameId: msg.room?.match?.gameId || "",
+          botsPalette: palette,
+          viewOnly: !isCmd,
+        });
         break;
+      }
       case "room_state": {
         const prevMap = state.room?.mapName;
         state.room = msg.room;
@@ -440,7 +442,7 @@ function connectPresenceSocket() {
       case "match_start": {
         sfx.play("start");
         const isCmd = msg.battleMode === "commander" || state.room?.battleMode === "commander";
-        if (isCmd && state.room) {
+        if (state.room) {
           navigateTo("commander-battle");
           const palette = {};
           for (const b of state.bots) {
@@ -452,6 +454,7 @@ function connectPresenceSocket() {
             myId: state.settings.commanderId,
             gameId: msg.gameId || "",
             botsPalette: palette,
+            viewOnly: !isCmd,
           });
         }
         appendChatLine(`Khai chiến! Đang phóng ${msg.tokens.length} bot cục bộ...`, true);
@@ -1783,22 +1786,28 @@ function bindEvents() {
     }
   });
 
-  // Commander RTS Battlefield actions
+  // Commander / Unified Battlefield Viewer actions + Resign confirmation
   $("btn-cmd-spectate").addEventListener("click", () => {
     window.CommanderMap?.toggleSpectateMode();
   });
-  const exitCommanderMatch = () => {
+  const performExitMatch = async ({ resigned = false } = {}) => {
+    $("cmd-resign-modal")?.classList.add("hidden");
     const wasMatchmade = state.room?.matchType === "ranked" || state.room?.matchType === "casual";
     const stillPlaying = state.room?.status === "in_match" || state.room?.status === "starting";
     if (state.room) {
-      if (stillPlaying) {
+      if (stillPlaying && resigned) {
+        sendWs({ type: "resign_match" });
+        if (wasMatchmade) leaveCurrentParty();
+        await api.recordMatchResult({ won: false });
+        await reloadRegistry();
+      } else if (stillPlaying) {
         sendWs({ type: "leave_room" });
         if (wasMatchmade) leaveCurrentParty();
       } else {
         sendWs({ type: wasMatchmade ? "return_to_lobby" : "leave_room" });
       }
     }
-    api.stopAllBots();
+    await api.stopAllBots();
     window.CommanderMap?.close();
     state.room = null;
     if (wasMatchmade) {
@@ -1807,8 +1816,20 @@ function bindEvents() {
       navigateTo("home");
     }
   };
-  $("btn-cmd-leave").addEventListener("click", exitCommanderMatch);
-  $("btn-cmd-victory-exit").addEventListener("click", exitCommanderMatch);
+  const requestExitMatch = () => {
+    const stillPlaying = state.room?.status === "in_match" || state.room?.status === "starting";
+    if (stillPlaying) {
+      $("cmd-resign-modal")?.classList.remove("hidden");
+    } else {
+      void performExitMatch({ resigned: false });
+    }
+  };
+  $("btn-cmd-leave").addEventListener("click", requestExitMatch);
+  $("btn-match-resign")?.addEventListener("click", requestExitMatch);
+  $("btn-cmd-resign-cancel")?.addEventListener("click", () => $("cmd-resign-modal")?.classList.add("hidden"));
+  $("btn-cmd-resign-close")?.addEventListener("click", () => $("cmd-resign-modal")?.classList.add("hidden"));
+  $("btn-cmd-resign-confirm")?.addEventListener("click", () => void performExitMatch({ resigned: true }));
+  $("btn-cmd-victory-exit").addEventListener("click", () => void performExitMatch({ resigned: false }));
 
   // Armory & Per-Bot Config & Confirmed Delete
   $("btn-armory-back").addEventListener("click", () => navigateTo(state.returnScreen === "room" && !state.room ? "home" : state.returnScreen));
@@ -2034,6 +2055,10 @@ function bindEvents() {
   api.onBotStatus((st) => {
     state.localBotStatus = st;
     if (state.room?.status === "in_match") renderMatchOverlay();
+    const obsEl = $("cmd-observer-bot-status");
+    if (obsEl) {
+      obsEl.textContent = `Chế độ Quan Sát · Bot cục bộ: ${st.running || 0} đang chạy / ${st.total || 0} đã phóng`;
+    }
   });
   api.onValidatorProgress(({ step }) => {
     const idx = PROBE_ORDER.indexOf(step);

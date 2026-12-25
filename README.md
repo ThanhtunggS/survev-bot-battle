@@ -4,7 +4,21 @@
 
 ---
 
-## Mở Ngay (Máy Đã Cài Sẵn — 1 Lệnh)
+## Mở Ngay 1-Click trên Windows
+
+Chỉ cần **bấm đúp (double-click)** trực tiếp vào file `.bat` trong thư mục `survev-bot-battle` (lần đầu tự cài Node.js LTS qua `winget` + `npm install`, những lần sau mở ngay tức thì):
+
+| File | Chức năng |
+| --- | --- |
+| **`MoGame_Windows.bat`** | Mở ngay **Survev Bot Battle** (không hiện cửa sổ console đen). |
+| **`MoGame_Va_Server_Windows.bat`** | Tự bật **Server Local** (`botbattle-survev-sourcecode`) rồi mở **Game** cùng lúc. |
+| **`MoGame_P2_Windows.bat`** | Mở thêm cửa sổ **người chơi thứ 2** trên cùng 1 máy Windows. |
+
+> **Hoặc cài bằng file `.exe`:** Tải `Survev Bot Battle Setup x.y.z.exe` từ GitHub Releases (tự build qua `.github/workflows/build-windows.yml`).
+
+---
+
+## Mở Ngay (Máy Đã Cài Sẵn — 1 Lệnh Linux)
 
 - **Chỉ mở Game:**
 ```bash

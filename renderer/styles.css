@@ -2699,3 +2699,51 @@ button:active:not(:disabled) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Unified Observer Mode & Resign Button */
+.cmd-resign-btn {
+  border: none;
+  border-radius: 8px;
+  padding: 6px 13px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #fecaca;
+  background: linear-gradient(180deg, rgba(168, 36, 46, 0.92), rgba(108, 20, 28, 0.96));
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 190, 190, 0.28), inset 0 -2px 0 rgba(60, 10, 14, 0.65);
+  cursor: pointer;
+}
+.cmd-resign-btn:hover {
+  background: linear-gradient(180deg, rgba(198, 44, 56, 0.96), rgba(128, 26, 36, 0.98));
+  color: #fff;
+}
+
+.cmd-observer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex: 1;
+}
+.cmd-obs-status {
+  font-size: 11px;
+  font-weight: 800;
+  color: #94a3b8;
+  margin-right: auto;
+  white-space: nowrap;
+}
+
+.cmd-screen.observer-mode #cmd-deploy-banner,
+.cmd-screen.observer-mode #cmd-stance-bar,
+.cmd-screen.observer-mode #cmd-groups-bar,
+.cmd-screen.observer-mode #btn-cmd-spec-rally,
+.cmd-screen.observer-mode #cmd-radial-wheel {
+  display: none !important;
+}
+.cmd-screen.observer-mode #cmd-selected-count {
+  display: none;
+}
+.cmd-screen.observer-mode .cmd-selected-info {
+  min-width: 140px;
+}
