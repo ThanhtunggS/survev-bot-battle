@@ -26,3 +26,7 @@ Tài liệu này lưu lại toàn bộ các tính năng nâng cao ở ngoài s�
 - Auto-updater cho bản cài đặt Windows `.exe` (qua GitHub Releases).
 - Kênh chat giọng nói / Ping chiến thuật trong phòng chờ.
 - Cloud Matchmaking tự động tìm phòng công khai theo khu vực.
+
+## 6. Tín hiệu bản đồ (Ping) từ Bot
+- Hiện đang tạm tắt toàn bộ tín hiệu `EmoteMsg (isPing: true)` từ bot trên server (`performance.disableBotPings: true`) để tránh rối bản đồ/màn Spectate trong trận 60–120 bot và chế độ Commander (chi tiết xem `botbattle-survev-sourcecode/SERVER_NOTES.md`).
+- Hướng nâng cấp sau này: lọc thông minh theo chế độ chơi, gộp cụm ping trùng vị trí, hoặc đặt cooldown ping theo từng trung đội.

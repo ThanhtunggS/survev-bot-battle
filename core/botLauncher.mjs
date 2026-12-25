@@ -171,6 +171,7 @@ export class BotLauncher {
         this.byUnitId = new Map(); // botUnitId -> entry
         this._stopping = false;
         this._commanderMode = false;
+        this._currentPhase = "deployment";
     }
 
     _log(level, msg) {
@@ -213,6 +214,7 @@ export class BotLauncher {
         this.stopAll();
         this._stopping = false;
         this._commanderMode = battleMode === "commander";
+        this._currentPhase = "deployment";
         const effectiveStagger = Math.max(
             30,
             Math.min(500, Math.floor(Number(staggerMs ?? runtimeSettings.launchStaggerMs ?? 120))),
@@ -262,7 +264,7 @@ export class BotLauncher {
                     child.stdin.on("error", () => {});
                     if (this._commanderMode) {
                         try {
-                            child.stdin.write(`${JSON.stringify({ type: "commander_phase", phase: "deployment" })}\n`);
+                            child.stdin.write(`${JSON.stringify({ type: "commander_phase", phase: this._currentPhase })}\n`);
                         } catch { /* ignore */ }
                     }
                 }
@@ -322,6 +324,10 @@ export class BotLauncher {
             }
         }
 
+        if (this._commanderMode && !this._stopping && this._currentPhase === "combat") {
+            this.sendCommanderPhase("combat");
+        }
+
         return { ok: launched > 0, launched, errors };
     }
 
@@ -372,6 +378,7 @@ export class BotLauncher {
 
     sendCommanderPhase(phase) {
         const cleanPhase = phase === "deployment" ? "deployment" : "combat";
+        this._currentPhase = cleanPhase;
         const line = `${JSON.stringify({ type: "commander_phase", phase: cleanPhase })}\n`;
         let sent = 0;
         for (const entry of this.active.values()) {

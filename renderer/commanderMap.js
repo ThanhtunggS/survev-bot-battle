@@ -235,6 +235,7 @@
       this.pings = [];
       this.brushMode = false;
       this.activeStance = "attack_move";
+      this._sentCombatGameId = "";
       this.viewMode = "map";
       this.liveFallbackFollowId = 0;
       this.detentCount = 0;
@@ -499,6 +500,11 @@
           this._syncBrushUI();
         }
         if (this.callbacks.onPhaseChange) this.callbacks.onPhaseChange(view.phase, prev);
+      }
+      const curGid = view.gameId || this.lastGameId;
+      if (view.phase === "combat" && curGid && this._sentCombatGameId !== curGid) {
+        this._sentCombatGameId = curGid;
+        if (this.callbacks.onPhaseChange) this.callbacks.onPhaseChange("combat", "deployment");
       }
 
       // Stamp Fog of War explored memory cells & detect combat hotspots
@@ -1217,6 +1223,7 @@
       this.radial = { open: true, mode: isOrderMode ? "order" : "ping", screenX: clientX, screenY: clientY, worldX, worldY, hoverDir: null };
       wheel.style.left = `${Math.max(130, Math.min(window.innerWidth - 130, clientX))}px`;
       wheel.style.top = `${Math.max(130, Math.min(window.innerHeight - 130, clientY))}px`;
+      document.querySelectorAll("#cmd-radial-wheel .radial-slice").forEach((el) => el.classList.remove("active"));
 
       if (isOrderMode) {
         document.getElementById("rad-center-lbl").textContent = "LỆNH";
@@ -1244,6 +1251,8 @@
 
     closeRadial() {
       this.radial.open = false;
+      this.radial.hoverDir = null;
+      document.querySelectorAll("#cmd-radial-wheel .radial-slice").forEach((el) => el.classList.remove("active"));
       document.getElementById("cmd-radial-wheel")?.classList.add("hidden");
     }
 
@@ -1346,8 +1355,6 @@
           this._issueQuickStance("force_march");
         } else if (k === "x" && this.view?.phase === "combat") {
           this._issueQuickStance("free");
-        } else if (k === "a" && !e.ctrlKey && !e.metaKey && this.view?.phase === "combat") {
-          this._issueQuickStance("attack_move");
         } else if (k === "v") {
           const w = this.screenToWorld(this.pointerScreen.x, this.pointerScreen.y);
           this.openRadial(this.pointerScreen.x, this.pointerScreen.y, w.x, w.y);
@@ -1388,19 +1395,15 @@
           this.pointerScreen = { x: sx, y: sy };
 
           if (e.button === 2) {
-            if (e.altKey) {
-              this.openRadial(e.clientX, e.clientY, w.x, w.y);
+            if (e.shiftKey && this.selectedUnitIds.size > 0) {
+              this.dragMode = "formation";
+              this.dragStart = { x: sx, y: sy };
+              this.dragCur = { x: sx, y: sy };
+              this.dragWorldStart = w;
+              this.dragWorldCur = w;
               return;
             }
-            if (this.selectedUnitIds.size === 0) {
-              this.openRadial(e.clientX, e.clientY, w.x, w.y);
-              return;
-            }
-            this.dragMode = "formation";
-            this.dragStart = { x: sx, y: sy };
-            this.dragCur = { x: sx, y: sy };
-            this.dragWorldStart = w;
-            this.dragWorldCur = w;
+            this.openRadial(e.clientX, e.clientY, w.x, w.y);
             return;
           }
 
@@ -1455,11 +1458,11 @@
           this.pointerScreen = { x: sx, y: sy };
           const w = this.screenToWorld(sx, sy);
 
-          if (this.radial.open && (e.buttons & 2)) {
+          if (this.radial.open) {
             const dx = e.clientX - this.radial.screenX;
             const dy = e.clientY - this.radial.screenY;
             let nextDir = null;
-            if (Math.hypot(dx, dy) > 32) {
+            if (Math.hypot(dx, dy) > 28) {
               nextDir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "bottom" : "top");
             }
             this.radial.hoverDir = nextDir;
@@ -1493,8 +1496,12 @@
 
         window.addEventListener("pointerup", (e) => {
           if (!this.active) return;
-          if (e.button === 2 && this.radial.open && this.radial.hoverDir) {
-            this._executeRadialDir(this.radial.hoverDir);
+          if (e.button === 2 && this.radial.open) {
+            if (this.radial.hoverDir) {
+              this._executeRadialDir(this.radial.hoverDir);
+            } else {
+              this.closeRadial();
+            }
             return;
           }
           if (!this.dragMode) return;
@@ -1557,6 +1564,17 @@
             }
             this.dragMode = null;
           }
+        });
+
+        window.addEventListener("pointercancel", () => {
+          if (this.radial.open) this.closeRadial();
+          this.dragMode = null;
+        });
+        window.addEventListener("blur", () => {
+          if (this.radial.open) this.closeRadial();
+          this.keysDown.clear();
+          this.spaceHeld = false;
+          this.dragMode = null;
         });
 
         this.canvas.addEventListener("wheel", (e) => {
@@ -1773,7 +1791,7 @@
       if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
     }
 
-    // LEFT CLICK = SELECTION ONLY (Never accidentally moves units!)
+    // LEFT CLICK = Select bot/banner, double-click Spectate, OR move selected units to ground/enemy target
     _handleLeftClick(sx, sy, additive, ctrlSelectType) {
       const now = performance.now();
 
@@ -1820,11 +1838,18 @@
         return;
       }
 
-      // 3. Empty ground click -> clear selection cleanly
-      if (!additive && this.selectedUnitIds.size > 0) {
-        this.selectedUnitIds.clear();
-        this._updateHud();
-        this._renderSquadDock();
+      // 3. Ground / Enemy click with units selected -> move or focus target immediately!
+      if (this.selectedUnitIds.size > 0) {
+        const enemyHit = this._findNearestEnemyScreen(sx, sy, MAGNETIC_HIT_PX);
+        if (enemyHit && this.view?.phase === "combat") {
+          const ep = this._getSmoothEnemyPos(enemyHit);
+          const positions = this._computeGridPositions(ep.x, ep.y, this.selectedUnitIds.size, "tight");
+          this._issueMoveOrDeploy(positions, "attack_move", `TẬP TRUNG: ${enemyHit.botLabel || enemyHit.name}`, "#ef4444");
+        } else {
+          const w = this.screenToWorld(sx, sy);
+          const positions = this._computeGridPositions(w.x, w.y, this.selectedUnitIds.size, this.deploySpacing);
+          this._issueMoveOrDeploy(positions, this.activeStance);
+        }
       }
     }
 
@@ -2514,6 +2539,21 @@
           ctx.fillRect(x, y, bw, bh);
           ctx.strokeRect(x, y, bw, bh);
         }
+      }
+
+      // Radial Wheel drag vector indicator
+      if (this.radial.open && this.radial.hoverDir) {
+        const rect = this.canvas.getBoundingClientRect();
+        const cx = Math.max(130, Math.min(window.innerWidth - 130, this.radial.screenX)) - rect.left;
+        const cy = Math.max(130, Math.min(window.innerHeight - 130, this.radial.screenY)) - rect.top;
+        ctx.save();
+        ctx.strokeStyle = this.radial.mode === "order" ? "#fae39c" : "#4ef2e4";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(this.pointerScreen.x, this.pointerScreen.y);
+        ctx.stroke();
+        ctx.restore();
       }
     }
 

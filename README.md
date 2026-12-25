@@ -4,7 +4,24 @@
 
 ---
 
-## Cài đặt & Chạy Ngay (1 Lệnh Duy Nhất — Linux / Ubuntu 22, 24, 26 / Debian)
+## Mở Ngay (Máy Đã Cài Sẵn — 1 Lệnh)
+
+- **Chỉ mở Game:**
+```bash
+./MoGame_Linux.sh
+```
+- **Mở cả Server Local + Game cùng lúc** *(giả sử `botbattle-survev-sourcecode` nằm cùng thư mục cha; tự tắt server khi đóng game)*:
+```bash
+(cd ../botbattle-survev-sourcecode && PATH="$HOME/.local/node-v22/bin:$PATH" node docker-entrypoint.mjs) & SRV_PID=$!; trap "kill $SRV_PID 2>/dev/null" EXIT; sleep 2 && ./MoGame_Linux.sh
+```
+- **Chơi 2 người trên cùng 1 máy** (mở thêm cửa sổ thứ 2):
+```bash
+./MoGame_Linux.sh --user-data-dir=/tmp/survev-p2
+```
+
+---
+
+## Cài đặt lần đầu (Máy Trắng Tinh — 1 Lệnh, Ubuntu 22 / 24 / 26 / Debian)
 
 Không cần tự cài Node.js, thư viện đồ họa Electron hay cấu hình AppArmor sandbox. Chạy đúng 1 lệnh này từ máy trắng tinh:
 
