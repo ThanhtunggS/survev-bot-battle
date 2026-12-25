@@ -1,15 +1,23 @@
-// Full-Screen 60fps RTS Tactical Battlefield (`renderer/commanderMap.js`)
-// Powers Survev Bot Battle Commander Mode:
-//  - Static terrain cache from server LiveMapLayout
-//  - 3-Layer Fog of War (Unexplored -> Explored Memory -> Active Scope Vision Union)
-//  - 2-min Deployment Zone + 4 Formation Presets + Ready-Early countdown
-//  - Left-drag box select, left-click move (attack_move / deploy), double-click same botLabel
-//  - Right-click 4-Way Radial Command Wheel (Attack-Move / Force March / Hold / Auto AI) & Team Pings
-//  - Wheel zoom, Middle-drag / Space+drag / WASD pan, clickable Minimap, Control Groups 1..5
+// Commander 2.0 — Seamless 3-Tier Zoom & Embedded Field Commander (`renderer/commanderMap.js`)
+// Tier 1 (< 1.25x): Strategic Satellite View — RoK Squad Cluster Banners & Fog of War
+// Tier 2 (1.25x - 3.6x): Tactical HD Field View (2048px) — Interpolated 60fps mini soldiers
+// Tier 3 (Live Spectate): Embedded Survev WebGL 60fps + 1:1 Transparent Tactical Overlay
+// Controls: Left = Select / Anchor Drag / Brush | Double-Click = Live Spectate |
+//           Right / Right-Drag = Attack-Move / Focus / Formation Line-Drag | Alt+Right / V = Radial |
+//           G = Instant Map <-> Live Spectate | Q/E/Tab = Cycle | F = Rally | R = Retreat | Space = Hotspot
 
 (function () {
-  const FOG_GRID = 120; // 120x120 cells over 960x960 = 8u per cell
+  const FOG_GRID = 120;
+  const TERRAIN_RES = 2048;
+  const TIER1_MAX_ZOOM = 1.25;
+  const MAX_TACTICAL_ZOOM = 3.6;
+  const MIN_ZOOM = 0.45;
+  const MAGNETIC_HIT_PX = 24;
+
   const FACTION_COLORS = ["#ef4444", "#3b82f6", "#f59e0b", "#a855f7", "#10b981"];
+  const SQUAD_PALETTE = [
+    "#0ac8b9", "#f59e0b", "#a855f7", "#3b82f6", "#10b981", "#ec4899", "#fb923c", "#22d3ee",
+  ];
   const PING_META = {
     attack: { label: "TẤN CÔNG", color: "#ef4444" },
     danger: { label: "NGUY HIỂM", color: "#f59e0b" },
@@ -19,14 +27,28 @@
   const STANCE_COLORS = {
     attack_move: "#fae39c",
     force_march: "#4ef2e4",
-    hold: "#a855f7",
+    hold: "#c084fc",
+    free: "#94a3b8",
   };
   const STANCE_LABELS = {
     attack_move: "TẤN CÔNG - DI CHUYỂN",
     force_march: "HÀNH QUÂN GẤP",
     hold: "CỐ THỦ CHỐT",
-    free: "TỰ DO",
+    free: "AI TỰ DO",
   };
+  const SPACING_UNITS = {
+    tight: 3.4,
+    normal: 5.8,
+    wide: 9.2,
+  };
+
+  function escapeHtml(s) {
+    return String(s ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  }
 
   function colorIntToHex(n, fallback = "#4c6b2f") {
     if (typeof n !== "number" || !Number.isFinite(n)) return fallback;
@@ -47,6 +69,32 @@
     return scope === "4xscope" || scope === "8xscope" || scope === "15xscope";
   }
 
+  function baseBotLabel(unit) {
+    return String(unit?.botLabel || unit?.name || "Bot").replace(/_\d+$/, "").trim() || "Bot";
+  }
+
+  function weaponProfile(w) {
+    const s = String(w || "").toLowerCase();
+    if (!s || s === "fists" || s === "none") return { kind: "fists", len: 0, width: 0, color: "#94a3b8", short: "Tay không" };
+    if (s.includes("mosin") || s.includes("sv98") || s.includes("awc") || s.includes("blr") || s.includes("mk12") || s.includes("m39") || s.includes("svd") || s.includes("garand") || s.includes("scout") || s.includes("l86")) {
+      return { kind: "sniper", len: 13.5, width: 2.3, color: "#e2e8f0", short: s };
+    }
+    if (s.includes("m870") || s.includes("mp220") || s.includes("saiga") || s.includes("spas") || s.includes("usas") || s.includes("m1100")) {
+      return { kind: "shotgun", len: 9.0, width: 3.4, color: "#fbbf24", short: s };
+    }
+    if (s.includes("m9") || s.includes("ot38") || s.includes("deagle") || s.includes("glock") || s.includes("p30l") || s.includes("flare")) {
+      return { kind: "pistol", len: 6.2, width: 2.0, color: "#cbd5e1", short: s };
+    }
+    if (s.includes("mp5") || s.includes("mac10") || s.includes("ump") || s.includes("vector") || s.includes("scorpion")) {
+      return { kind: "smg", len: 7.5, width: 2.4, color: "#38bdf8", short: s };
+    }
+    return { kind: "rifle", len: 10.2, width: 2.6, color: "#f8fafc", short: s };
+  }
+
+  function clampLineCount(n) {
+    return Math.max(1, n | 0);
+  }
+
   class CommanderMapController {
     constructor() {
       this.active = false;
@@ -54,6 +102,7 @@
       this.ctx = null;
       this.minimap = null;
       this.mctx = null;
+      this.liveFrame = null;
       this.terrainCanvas = null;
       this.fogCanvas = null;
       this.fogCtx = null;
@@ -61,6 +110,7 @@
       this.view = null;
       this.room = null;
       this.myId = "";
+      this.botsPalette = {};
       this.callbacks = {};
       this.lastGameId = "";
       this.lastPhase = "";
@@ -70,22 +120,57 @@
       this.mapH = 960;
       this.explored = new Uint8Array(FOG_GRID * FOG_GRID);
 
-      // Camera (center world coords + px per world unit)
-      this.cam = { x: 480, y: 480, zoom: 0.9, minZoom: 0.45, maxZoom: 4.8 };
-      this.keysDown = new Set();
-      this.spaceHeld = false;
+      // Camera & 3-tier zoom state
+      this.cam = { x: 480, y: 480, zoom: 0.88, minZoom: MIN_ZOOM, maxZoom: MAX_TACTICAL_ZOOM };
+      this._savedOverviewCam = { x: 480, y: 480, zoom: 0.88 };
+      this.viewMode = "map"; // "map" | "spectate"
+      this.liveCam = null; // { camX, camY, z, screenW, screenH, activePlayerId, spectating, lastTs }
+      this.liveConnectedGameId = "";
+      this.liveConnecting = false;
+      this.liveFallbackFollowId = 0; // graceful fallback when client/dist isn't available
+      this.spectateTargetId = 0;
+      this.detentCount = 0;
+      this.detentLastTs = 0;
+      this.detentBot = null;
 
-      // Selection & Control Groups
+      // 60fps smooth interpolation caches
+      this._unitSmooth = new Map(); // id -> { x, y, dx, dy }
+      this._enemySmooth = new Map(); // id -> { x, y, dx, dy }
+      this._prevAllyHp = new Map(); // id -> hp
+      this.hotspots = []; // { x, y, bornAt, ttl }
+
+      // Auto-Squads (grouped by base bot label)
+      this.squads = []; // [{ key, label, color, groupNum, unitIds, units, alive, avgHp, inCombat, marching, holding, centroid, leadId }]
+      this._squadColors = new Map();
+      this._autoGroupsAssigned = false;
+      this._lastDockSig = "";
+
+      // Selection, Control Groups, Tool Modes
       this.selectedUnitIds = new Set();
       this.controlGroups = { 1: [], 2: [], 3: [], 4: [], 5: [] };
       this.lastGroupTap = { num: 0, ts: 0 };
-      this.lastClickUnit = { id: "", ts: 0 };
+      this.lastClickTarget = { kind: "", id: "", ts: 0 };
+      this.activeStance = "attack_move";
+      this.deploySpacing = "normal";
+      this.brushMode = false;
 
-      // Pointer state
-      this.dragMode = null; // null | "box" | "pan" | "minimap"
+      // Hover & interactive screen caches (for crisp click hit-testing)
+      this.pointerScreen = { x: 0, y: 0 };
+      this.hoverBot = null;
+      this._renderedBanners = []; // [{ sx, sy, w, h, squad, unitIds, leadId }]
+      this._renderedAnchors = []; // [{ sx, sy, squad, unitIds, cx, cy }]
+
+      // Pointer drag modes
+      this.dragMode = null; // null | "box" | "pan" | "minimap" | "formation" | "anchor" | "brush"
       this.dragStart = { x: 0, y: 0 };
       this.dragCur = { x: 0, y: 0 };
+      this.dragWorldStart = { x: 0, y: 0 };
+      this.dragWorldCur = { x: 0, y: 0 };
       this.panCamStart = { x: 0, y: 0 };
+      this.anchorDragSquad = null; // { unitIds, startPosMap, origCx, origCy }
+      this.brushPoints = []; // [{ x, y }]
+      this.keysDown = new Set();
+      this.spaceHeld = false;
 
       // Radial Wheel
       this.radial = { open: false, mode: "order", screenX: 0, screenY: 0, worldX: 0, worldY: 0, hoverDir: null };
@@ -98,6 +183,9 @@
       this._lastFrameTs = 0;
       this._bound = false;
       this._myReady = false;
+      this._didAutoFocus = false;
+      this._lastFilterSig = "";
+      this._lastHudTs = 0;
     }
 
     init(callbacks = {}) {
@@ -106,11 +194,12 @@
       this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
       this.minimap = document.getElementById("cmd-minimap");
       this.mctx = this.minimap ? this.minimap.getContext("2d") : null;
+      this.liveFrame = document.getElementById("cmd-live-frame");
 
       if (!this.terrainCanvas) {
         this.terrainCanvas = document.createElement("canvas");
-        this.terrainCanvas.width = 960;
-        this.terrainCanvas.height = 960;
+        this.terrainCanvas.width = TERRAIN_RES;
+        this.terrainCanvas.height = TERRAIN_RES;
       }
       if (!this.fogCanvas) {
         this.fogCanvas = document.createElement("canvas");
@@ -125,16 +214,36 @@
       }
     }
 
-    openMatch({ room, myId, gameId }) {
+    openMatch({ room, myId, gameId, botsPalette = {} }) {
       this.room = room;
       this.myId = myId;
+      this.botsPalette = botsPalette || {};
       this.active = true;
       this._myReady = false;
+      this._didAutoFocus = false;
+      this._lastFilterSig = "";
+      this._lastDockSig = "";
+      this._autoGroupsAssigned = false;
+      this._squadColors.clear();
       this.selectedUnitIds.clear();
       this.controlGroups = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+      this._unitSmooth.clear();
+      this._enemySmooth.clear();
+      this._prevAllyHp.clear();
+      this.hotspots = [];
       this.ripples = [];
       this.pings = [];
+      this.brushMode = false;
+      this.activeStance = "attack_move";
+      this.viewMode = "map";
+      this.liveFallbackFollowId = 0;
+      this.detentCount = 0;
+      this.detentBot = null;
       this.closeRadial();
+      this._hideLiveFrame();
+      this._syncBrushUI();
+      this._syncStanceUI();
+      document.getElementById("cmd-detent-hint")?.classList.add("hidden");
       document.getElementById("cmd-victory-modal")?.classList.add("hidden");
 
       if (gameId && gameId !== this.lastGameId) {
@@ -144,24 +253,226 @@
         this.view = null;
         this.cam.x = 480;
         this.cam.y = 480;
-        this.cam.zoom = 0.85;
+        this.cam.zoom = 0.86;
+        this._savedOverviewCam = { x: 480, y: 480, zoom: 0.86 };
+        this.liveCam = null;
+        this.liveConnectedGameId = "";
+        this.liveConnecting = false;
+        if (this.liveFrame) this.liveFrame.src = "about:blank";
         this._paintPlaceholderTerrain();
       }
 
       this._resize();
       this._updateControlGroupButtons();
+      this._updateTierBadge();
       this._startLoop();
     }
 
     close() {
       this.active = false;
       this.closeRadial();
+      this._hideLiveFrame();
+      if (this.liveFrame) {
+        try { this.liveFrame.src = "about:blank"; } catch { /* ignore */ }
+      }
+      this.liveConnectedGameId = "";
+      this.liveConnecting = false;
+      this.liveCam = null;
       if (this._rafId) {
         cancelAnimationFrame(this._rafId);
         this._rafId = 0;
       }
     }
 
+    _hideLiveFrame() {
+      this.liveFrame?.classList.remove("live-visible");
+      this.liveFrame?.classList.add("hidden");
+      document.getElementById("cmd-spectate-bar")?.classList.add("hidden");
+      if (this.canvas) this.canvas.style.background = "";
+    }
+
+    _showLiveFrame() {
+      this.liveFrame?.classList.remove("hidden");
+      // Force transition paint
+      requestAnimationFrame(() => {
+        if (this.viewMode === "spectate") {
+          this.liveFrame?.classList.add("live-visible");
+        }
+      });
+      document.getElementById("cmd-spectate-bar")?.classList.remove("hidden");
+      document.getElementById("cmd-detent-hint")?.classList.add("hidden");
+    }
+
+    /* ============================================================
+       EMBEDDED LIVE SURVEV SPECTATE BRIDGE (TIER 3)
+       ============================================================ */
+    async enterSpectate(playerId = 0) {
+      if (!this.active || !this.view) return;
+      const myAlive = this._getMyAllies();
+      let target = playerId > 0
+        ? myAlive.find((a) => a.id === playerId)
+        : (this._getSelectedAllies()[0] || myAlive[0]);
+      if (!target) {
+        // Fallback to any living ally in our faction
+        target = (this.view.allies || [])[0];
+      }
+      if (!target) return;
+
+      if (this.viewMode === "map") {
+        this._savedOverviewCam = { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom };
+      }
+      this.spectateTargetId = target.id;
+      this.viewMode = "spectate";
+      this.detentCount = 0;
+      this.detentBot = null;
+      this._updateTierBadge();
+      this._updateSpectateBar();
+      document.getElementById("cmd-spectate-bar")?.classList.remove("hidden");
+      document.getElementById("cmd-detent-hint")?.classList.add("hidden");
+
+      const gameId = this.view.gameId || this.lastGameId;
+
+      // Instant switch (<16ms) if iframe already connected to this game!
+      if (this.liveConnectedGameId === gameId && this.liveFrame?.contentWindow) {
+        this.liveFallbackFollowId = 0;
+        this._showLiveFrame();
+        this.liveFrame.contentWindow.postMessage({ type: "cmd_select_player", playerId: target.id }, "*");
+        this.liveFrame.contentWindow.postMessage({ type: "cmd_ping_bridge" }, "*");
+        if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
+        return;
+      }
+
+      if (this.liveConnecting) return;
+      this.liveConnecting = true;
+
+      try {
+        const res = await this.callbacks.onRequestSpectate?.(target.id);
+        if (!this.active || this.viewMode !== "spectate") {
+          this.liveConnecting = false;
+          return;
+        }
+        if (!res?.ok || !res.joinToken || !res.wsUrl) {
+          this.liveConnecting = false;
+          this.liveFallbackFollowId = target.id;
+          this.callbacks.onToast?.("Chưa kết nối được Web Spectate — dùng Camera HD cận chiến.", "");
+          return;
+        }
+        const params = new URLSearchParams({
+          embed: "commander",
+          u: btoa(res.wsUrl),
+          jt: res.joinToken,
+        });
+        const src = `${res.embedBaseUrl}/?${params.toString()}`;
+        this.liveConnectedGameId = gameId;
+        this.liveCam = null;
+        this.liveFallbackFollowId = target.id;
+        if (this.liveFrame) {
+          this.liveFrame.classList.remove("hidden");
+          this.liveFrame.src = src;
+        }
+        if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
+      } catch {
+        this.liveFallbackFollowId = target.id;
+      } finally {
+        this.liveConnecting = false;
+      }
+    }
+
+    exitSpectateToMap({ zoom = null, centerOnLiveCam = false } = {}) {
+      if (this.viewMode !== "spectate") return;
+      this.viewMode = "map";
+      this._hideLiveFrame();
+      this.liveFallbackFollowId = 0;
+      if (centerOnLiveCam) {
+        const focus = this._getSpectatedPos();
+        if (focus) {
+          this.cam.x = focus.x;
+          this.cam.y = focus.y;
+        }
+        this.cam.zoom = zoom ?? 2.65;
+      } else {
+        this.cam.x = this._savedOverviewCam.x;
+        this.cam.y = this._savedOverviewCam.y;
+        this.cam.zoom = zoom ?? this._savedOverviewCam.zoom;
+      }
+      this._clampCam();
+      this._updateTierBadge();
+    }
+
+    toggleSpectateMode() {
+      if (!this.active) return;
+      if (this.viewMode === "spectate") {
+        this.exitSpectateToMap({ centerOnLiveCam: false });
+      } else {
+        const sel = this._getSelectedAllies()[0];
+        const targetId = sel?.id || this.spectateTargetId || this._getMyAllies()[0]?.id || 0;
+        void this.enterSpectate(targetId);
+      }
+    }
+
+    stepSpectate(dir = 1) {
+      const list = this._getMyAllies().length ? this._getMyAllies() : (this.view?.allies || []);
+      if (!list.length) return;
+      const curId = this.liveCam?.activePlayerId || this.spectateTargetId;
+      let idx = list.findIndex((a) => a.id === curId);
+      idx = idx < 0 ? 0 : (idx + dir + list.length) % list.length;
+      const next = list[idx];
+      this.spectateTargetId = next.id;
+      this.liveFallbackFollowId = next.id;
+      if (this.liveFrame?.contentWindow && this.liveConnectedGameId === (this.view?.gameId || this.lastGameId)) {
+        this.liveFrame.contentWindow.postMessage({ type: "cmd_select_player", playerId: next.id }, "*");
+      }
+      this._updateSpectateBar();
+      if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
+    }
+
+    _getSpectatedPos() {
+      if (this.liveCam && performance.now() - this.liveCam.lastTs < 2000) {
+        return { x: this.liveCam.camX, y: this.liveCam.camY };
+      }
+      const tid = this.liveCam?.activePlayerId || this.spectateTargetId || this.liveFallbackFollowId;
+      const unit = (this.view?.allies || []).find((a) => a.id === tid);
+      if (unit) return this._getSmoothUnitPos(unit);
+      return null;
+    }
+
+    _updateTierBadge() {
+      const badge = document.getElementById("cmd-tier-badge");
+      const btn = document.getElementById("btn-cmd-spectate");
+      if (this.viewMode === "spectate") {
+        if (badge) { badge.textContent = "CẬN CẢNH TRỰC TIẾP"; badge.className = "cmd-tier-badge t3"; }
+        if (btn) btn.textContent = "[G] Bản Đồ Lớn";
+      } else if (this.cam.zoom < TIER1_MAX_ZOOM) {
+        if (badge) { badge.textContent = "VỆ TINH"; badge.className = "cmd-tier-badge"; }
+        if (btn) btn.textContent = "[G] Cận Cảnh";
+      } else {
+        if (badge) { badge.textContent = "CHIẾN THUẬT HD"; badge.className = "cmd-tier-badge t2"; }
+        if (btn) btn.textContent = "[G] Cận Cảnh";
+      }
+    }
+
+    _updateSpectateBar() {
+      const bar = document.getElementById("cmd-spectate-bar");
+      if (!bar || this.viewMode !== "spectate") return;
+      const tid = (this.liveCam && performance.now() - this.liveCam.lastTs < 2000 && this.liveCam.activePlayerId)
+        ? this.liveCam.activePlayerId
+        : this.spectateTargetId;
+      const u = (this.view?.allies || []).find((a) => a.id === tid);
+      const nameEl = document.getElementById("cmd-spec-bot-name");
+      const metaEl = document.getElementById("cmd-spec-bot-meta");
+      if (u) {
+        if (nameEl) nameEl.textContent = u.botLabel || u.name || `Bot #${u.id}`;
+        const wp = weaponProfile(u.weapon).short;
+        const sc = scopeShortLabel(u.scope);
+        if (metaEl) metaEl.textContent = `HP ${Math.round(u.health)} · ${wp}${sc ? ` · ${sc}` : ""} · ${u.kills || 0} Kills`;
+      } else if (nameEl) {
+        nameEl.textContent = "Đang kết nối góc nhìn...";
+      }
+    }
+
+    /* ============================================================
+       SERVER SNAPSHOT & AUTO-SQUADS
+       ============================================================ */
     onCommanderView(view) {
       if (!view) return;
       const isNewGame = view.gameId && view.gameId !== this.lastGameId;
@@ -169,6 +480,7 @@
         this.lastGameId = view.gameId;
         this.explored.fill(0);
         this.lastPhase = view.phase || "deployment";
+        this._autoGroupsAssigned = false;
       }
 
       this.view = view;
@@ -179,20 +491,36 @@
         this._renderTerrainCache(view.mapLayout);
       }
 
-      // Sync phase transitions to local bot stdin pipes
       if (view.phase && view.phase !== this.lastPhase) {
         const prev = this.lastPhase;
         this.lastPhase = view.phase;
+        if (view.phase === "combat") {
+          this.brushMode = false;
+          this._syncBrushUI();
+        }
         if (this.callbacks.onPhaseChange) this.callbacks.onPhaseChange(view.phase, prev);
       }
 
-      // Stamp explored Fog-of-War memory cells from ALL living allies
+      // Stamp Fog of War explored memory cells & detect combat hotspots
       const allies = view.allies || [];
       const cellW = this.mapW / FOG_GRID;
       const cellH = this.mapH / FOG_GRID;
+      const now = performance.now();
       for (let i = 0; i < allies.length; i++) {
         const a = allies[i];
         if (!a || (a.health <= 0 && !a.downed)) continue;
+        // Detect combat hotspot (taking damage or shooting)
+        const prevHp = this._prevAllyHp.get(a.id);
+        if ((prevHp !== undefined && a.health < prevHp - 1) || a.recentlyFired) {
+          this._recordHotspot(a.pos.x, a.pos.y, now);
+        }
+        this._prevAllyHp.set(a.id, a.health);
+
+        // Seed smooth position immediately for brand-new units
+        if (!this._unitSmooth.has(a.id)) {
+          this._unitSmooth.set(a.id, { x: a.pos.x, y: a.pos.y, dx: a.dir?.x ?? 1, dy: a.dir?.y ?? 0 });
+        }
+
         const rad = a.visionRad || 38;
         const minGx = Math.max(0, Math.floor((a.pos.x - rad) / cellW));
         const maxGx = Math.min(FOG_GRID - 1, Math.ceil((a.pos.x + rad) / cellW));
@@ -200,13 +528,11 @@
         const maxGy = Math.min(FOG_GRID - 1, Math.ceil((a.pos.y + rad) / cellH));
         const rSq = rad * rad;
         for (let gy = minGy; gy <= maxGy; gy++) {
-          const wy = (gy + 0.5) * cellH;
-          const dy = wy - a.pos.y;
+          const dy = (gy + 0.5) * cellH - a.pos.y;
           const row = gy * FOG_GRID;
           for (let gx = minGx; gx <= maxGx; gx++) {
             if (this.explored[row + gx]) continue;
-            const wx = (gx + 0.5) * cellW;
-            const dx = wx - a.pos.x;
+            const dx = (gx + 0.5) * cellW - a.pos.x;
             if (dx * dx + dy * dy <= rSq) {
               this.explored[row + gx] = 1;
             }
@@ -214,15 +540,20 @@
         }
       }
 
+      for (const e of view.visibleEnemies || []) {
+        if (!this._enemySmooth.has(e.id)) {
+          this._enemySmooth.set(e.id, { x: e.pos.x, y: e.pos.y, dx: e.dir?.x ?? 1, dy: e.dir?.y ?? 0 });
+        }
+        if (e.recentlyFired) this._recordHotspot(e.pos.x, e.pos.y, now);
+      }
+
       // Prune dead units from selection
-      const aliveIds = new Set(
-        allies
-          .filter((a) => a.commanderId === this.myId && a.botUnitId)
-          .map((a) => a.botUnitId),
-      );
+      const aliveIds = new Set(this._getMyAllies().map((a) => a.botUnitId));
       for (const uid of [...this.selectedUnitIds]) {
         if (!aliveIds.has(uid)) this.selectedUnitIds.delete(uid);
       }
+
+      this._rebuildBotSquads();
 
       // Center camera on our deployment zone on first view
       if (view.phase === "deployment" && view.deploymentZone && !this._didAutoFocus) {
@@ -235,10 +566,165 @@
           this.cam.x = z.center.x;
           this.cam.y = z.center.y;
         }
-        this.cam.zoom = 1.05;
+        this.cam.zoom = 1.08;
+        this._savedOverviewCam = { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom };
       }
 
-      this._updateHud();
+      if (now - this._lastHudTs >= 120) {
+        this._lastHudTs = now;
+        this._updateHud();
+        this._updateSpectateBar();
+      }
+    }
+
+    _recordHotspot(x, y, now) {
+      for (const h of this.hotspots) {
+        if (Math.hypot(h.x - x, h.y - y) < 42) {
+          h.x = x; h.y = y; h.bornAt = now;
+          return;
+        }
+      }
+      this.hotspots.push({ x, y, bornAt: now, ttl: 6500 });
+      if (this.hotspots.length > 8) this.hotspots.shift();
+    }
+
+    _getMyAllies() {
+      return (this.view?.allies || []).filter((a) => a.commanderId === this.myId && a.botUnitId);
+    }
+
+    _getSelectedAllies() {
+      return this._getMyAllies().filter((a) => this.selectedUnitIds.has(a.botUnitId));
+    }
+
+    _getSmoothUnitPos(unit) {
+      const s = this._unitSmooth.get(unit.id);
+      return s ? { x: s.x, y: s.y, dx: s.dx, dy: s.dy } : { x: unit.pos.x, y: unit.pos.y, dx: unit.dir?.x ?? 1, dy: unit.dir?.y ?? 0 };
+    }
+
+    _getSmoothEnemyPos(enemy) {
+      const s = this._enemySmooth.get(enemy.id);
+      return s ? { x: s.x, y: s.y, dx: s.dx, dy: s.dy } : { x: enemy.pos.x, y: enemy.pos.y, dx: enemy.dir?.x ?? 1, dy: enemy.dir?.y ?? 0 };
+    }
+
+    _getSquadColor(label) {
+      if (!this._squadColors.has(label)) {
+        const fromReg = this.botsPalette?.[label];
+        if (fromReg) {
+          this._squadColors.set(label, fromReg);
+        } else {
+          const idx = this._squadColors.size % SQUAD_PALETTE.length;
+          this._squadColors.set(label, SQUAD_PALETTE[idx]);
+        }
+      }
+      return this._squadColors.get(label);
+    }
+
+    _rebuildBotSquads() {
+      const myAllies = this._getMyAllies();
+      const map = new Map();
+      for (const a of myAllies) {
+        const key = baseBotLabel(a);
+        if (!map.has(key)) map.set(key, []);
+        map.get(key).push(a);
+      }
+
+      const keys = [...map.keys()].sort();
+      // Auto-populate control groups 1..5 by Bot Type ONCE at start of match
+      if (!this._autoGroupsAssigned && keys.length > 0) {
+        this._autoGroupsAssigned = true;
+        for (let i = 0; i < Math.min(5, keys.length); i++) {
+          this.controlGroups[i + 1] = map.get(keys[i]).map((u) => u.botUnitId);
+        }
+        this._updateControlGroupButtons();
+      }
+
+      this.squads = keys.map((key, idx) => {
+        const units = map.get(key);
+        const unitIds = units.map((u) => u.botUnitId);
+        const color = this._getSquadColor(key);
+        const avgHp = units.reduce((s, u) => s + (u.health || 0), 0) / Math.max(1, units.length);
+        const inCombat = units.some((u) => u.recentlyFired);
+        const holding = units.some((u) => u.order?.stance === "hold");
+        const marching = units.some((u) => u.order && u.order.stance !== "hold" && u.order.stance !== "free");
+        const cx = units.reduce((s, u) => s + u.pos.x, 0) / Math.max(1, units.length);
+        const cy = units.reduce((s, u) => s + u.pos.y, 0) / Math.max(1, units.length);
+        const selected = unitIds.some((id) => this.selectedUnitIds.has(id));
+        return {
+          key,
+          label: key,
+          color,
+          groupNum: idx < 5 ? idx + 1 : 0,
+          units,
+          unitIds,
+          alive: units.length,
+          avgHp: Math.round(avgHp),
+          inCombat,
+          marching,
+          holding,
+          selected,
+          centroid: { x: cx, y: cy },
+          leadId: units[0]?.id || 0,
+        };
+      });
+
+      this._renderSquadDock();
+    }
+
+    _renderSquadDock() {
+      const dock = document.getElementById("cmd-squad-dock");
+      if (!dock) return;
+      const sig = this.squads
+        .map((sq) => `${sq.key}:${sq.alive}:${Math.round(sq.avgHp / 5)}:${sq.selected ? 1 : 0}:${sq.inCombat ? 1 : 0}:${sq.marching ? 1 : 0}:${sq.holding ? 1 : 0}`)
+        .join("|");
+      if (sig === this._lastDockSig) return;
+      this._lastDockSig = sig;
+
+      dock.innerHTML = this.squads.map((sq) => {
+        const stCls = sq.inCombat ? "combat" : sq.holding ? "hold" : sq.marching ? "march" : "";
+        const stTxt = sq.inCombat ? "🔥 Giao tranh" : sq.holding ? "🛡 Cố thủ" : sq.marching ? "➡ Hành quân" : "AI tự do";
+        return `<div class="cmd-squad-card${sq.selected ? " selected" : ""}" data-sqkey="${escapeHtml(sq.key)}" style="--sq-color:${escapeHtml(sq.color)}">
+          <div class="cmd-sq-top">
+            <div class="cmd-sq-title">
+              ${sq.groupNum ? `<span class="cmd-sq-key">${sq.groupNum}</span>` : ""}
+              <span class="cmd-sq-name">${escapeHtml(sq.label)}</span>
+            </div>
+            <button type="button" class="cmd-sq-eye" data-sqeye="${sq.leadId}" title="Soi cận cảnh đội ${escapeHtml(sq.label)}">👁</button>
+          </div>
+          <div class="cmd-sq-meta">
+            <span>${sq.alive} quân · ${sq.avgHp}% HP</span>
+            <span class="cmd-sq-status ${stCls}">${stTxt}</span>
+          </div>
+          <div class="cmd-sq-hp-track"><div class="cmd-sq-hp-fill" style="width:${Math.max(4, sq.avgHp)}%"></div></div>
+        </div>`;
+      }).join("");
+
+      dock.querySelectorAll(".cmd-squad-card").forEach((card) => {
+        card.addEventListener("click", (e) => {
+          const eye = e.target.closest("[data-sqeye]");
+          if (eye) {
+            e.stopPropagation();
+            void this.enterSpectate(Number(eye.dataset.sqeye));
+            return;
+          }
+          const key = card.dataset.sqkey;
+          const sq = this.squads.find((s) => s.key === key);
+          if (!sq) return;
+          const now = performance.now();
+          if (!e.shiftKey) this.selectedUnitIds.clear();
+          sq.unitIds.forEach((id) => this.selectedUnitIds.add(id));
+          if (this.lastClickTarget.kind === "squad" && this.lastClickTarget.id === key && now - this.lastClickTarget.ts < 380) {
+            void this.enterSpectate(sq.leadId);
+          } else if (this.viewMode === "map") {
+            this.cam.x = sq.centroid.x;
+            this.cam.y = sq.centroid.y;
+            this._clampCam();
+          }
+          this.lastClickTarget = { kind: "squad", id: key, ts: now };
+          this._updateHud();
+          this._renderSquadDock();
+          if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
+        });
+      });
     }
 
     onPing(ping) {
@@ -259,18 +745,30 @@
       if (tbl && room?.factions) {
         tbl.innerHTML = room.factions.map((f) => {
           const st = statsMap.get(f.id) || { alive: 0, total: f.usedBots || 0, kills: 0 };
-          return `<div class="victory-row" style="--f-color:${f.color}"><strong>${f.name}</strong><span>Sống: ${st.alive}/${st.total} · Kills: ${st.kills}</span></div>`;
+          return `<div class="victory-row" style="--f-color:${escapeHtml(f.color)}"><strong>${escapeHtml(f.name)}</strong><span>Sống: ${st.alive}/${st.total} · Kills: ${st.kills}</span></div>`;
         }).join("");
       }
       document.getElementById("cmd-victory-modal")?.classList.remove("hidden");
     }
 
     /* ============================================================
-       COORDINATE TRANSFORMS (World +Y UP <-> Screen +Y DOWN)
+       COORDINATE TRANSFORMS (1:1 Synced with Survev WebGL Camera in Tier 3)
        ============================================================ */
+    _isLiveCamActive() {
+      return this.viewMode === "spectate" && this.liveCam && (performance.now() - this.liveCam.lastTs < 2000);
+    }
+
     worldToScreen(wx, wy) {
       const w = this.canvas ? this.canvas.clientWidth : window.innerWidth;
       const h = this.canvas ? this.canvas.clientHeight : window.innerHeight;
+      if (this._isLiveCamActive()) {
+        const sxRatio = w / Math.max(1, this.liveCam.screenW || w);
+        const syRatio = h / Math.max(1, this.liveCam.screenH || h);
+        return {
+          x: (this.liveCam.screenW * 0.5 + (wx - this.liveCam.camX) * this.liveCam.z) * sxRatio,
+          y: (this.liveCam.screenH * 0.5 - (wy - this.liveCam.camY) * this.liveCam.z) * syRatio,
+        };
+      }
       return {
         x: w * 0.5 + (wx - this.cam.x) * this.cam.zoom,
         y: h * 0.5 - (wy - this.cam.y) * this.cam.zoom,
@@ -280,6 +778,14 @@
     screenToWorld(sx, sy) {
       const w = this.canvas ? this.canvas.clientWidth : window.innerWidth;
       const h = this.canvas ? this.canvas.clientHeight : window.innerHeight;
+      if (this._isLiveCamActive()) {
+        const lx = sx * ((this.liveCam.screenW || w) / Math.max(1, w));
+        const ly = sy * ((this.liveCam.screenH || h) / Math.max(1, h));
+        return {
+          x: this.liveCam.camX + (lx - this.liveCam.screenW * 0.5) / Math.max(1e-4, this.liveCam.z),
+          y: this.liveCam.camY + (this.liveCam.screenH * 0.5 - ly) / Math.max(1e-4, this.liveCam.z),
+        };
+      }
       return {
         x: this.cam.x + (sx - w * 0.5) / this.cam.zoom,
         y: this.cam.y - (sy - h * 0.5) / this.cam.zoom,
@@ -287,26 +793,25 @@
     }
 
     _worldToTerrain(wx, wy, tw, th) {
-      return {
-        x: (wx / this.mapW) * tw,
-        y: (1 - wy / this.mapH) * th,
-      };
+      return { x: (wx / this.mapW) * tw, y: (1 - wy / this.mapH) * th };
     }
 
     /* ============================================================
-       STATIC TERRAIN CACHE
+       HIGH-RES 2048px STATIC TERRAIN CACHE
        ============================================================ */
     _paintPlaceholderTerrain() {
+      const tw = this.terrainCanvas.width;
+      const th = this.terrainCanvas.height;
       const ctx = this.terrainCanvas.getContext("2d");
-      ctx.fillStyle = "#194358";
-      ctx.fillRect(0, 0, 960, 960);
-      ctx.fillStyle = "#6c8c3c";
-      ctx.fillRect(28, 28, 904, 904);
+      ctx.fillStyle = "#174257";
+      ctx.fillRect(0, 0, tw, th);
+      ctx.fillStyle = "#62863a";
+      ctx.fillRect(60, 60, tw - 120, th - 120);
       ctx.strokeStyle = "rgba(255,255,255,0.06)";
-      ctx.lineWidth = 1;
-      for (let i = 0; i <= 960; i += 64) {
-        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 960); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(960, i); ctx.stroke();
+      ctx.lineWidth = 2;
+      for (let i = 0; i <= tw; i += 128) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, th); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(tw, i); ctx.stroke();
       }
     }
 
@@ -317,25 +822,22 @@
       const scaleX = tw / (layout.width || 960);
       const scaleY = th / (layout.height || 960);
 
-      // Ocean base
-      ctx.fillStyle = "#205975";
+      ctx.fillStyle = "#1d5572";
       ctx.fillRect(0, 0, tw, th);
 
-      const shore = (layout.shoreInset || 16);
-      const grass = (layout.grassInset || 8);
+      const shore = layout.shoreInset || 16;
+      const grass = layout.grassInset || 8;
 
-      // Beach
-      ctx.fillStyle = "#d4be8a";
+      ctx.fillStyle = "#d5be87";
       ctx.fillRect(shore * scaleX, shore * scaleY, (layout.width - shore * 2) * scaleX, (layout.height - shore * 2) * scaleY);
 
-      // Grass
       const gInset = shore + grass;
-      ctx.fillStyle = layout.mapName === "desert" ? "#c2a15f" : layout.mapName === "woods" ? "#4e7a34" : layout.mapName === "savannah" ? "#7e9647" : "#6f9642";
+      ctx.fillStyle = layout.mapName === "desert" ? "#c2a15f" : layout.mapName === "woods" ? "#4e7a34" : layout.mapName === "savannah" ? "#7e9647" : "#6c963f";
       ctx.fillRect(gInset * scaleX, gInset * scaleY, (layout.width - gInset * 2) * scaleX, (layout.height - gInset * 2) * scaleY);
 
-      // Subtle grid lines
+      // Tactical satellite grid
       ctx.strokeStyle = "rgba(0, 0, 0, 0.06)";
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.5;
       for (let p = 64; p < layout.width; p += 64) {
         const sx = p * scaleX;
         const sy = p * scaleY;
@@ -343,7 +845,6 @@
         ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(tw, sy); ctx.stroke();
       }
 
-      // Ground patches
       for (const gp of layout.groundPatches || []) {
         const b = gp.bound;
         if (!b || !b.min || !b.max) continue;
@@ -353,7 +854,6 @@
         ctx.fillRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y);
       }
 
-      // Rivers
       for (const r of layout.rivers || []) {
         const pts = r.points || [];
         if (pts.length < 2) continue;
@@ -367,74 +867,289 @@
           else ctx.lineTo(p.x, p.y);
         }
         if (r.looped) ctx.closePath();
-        ctx.strokeStyle = "#cfb47c";
-        ctx.lineWidth = (r.width || 12) * scaleX + 8;
+        ctx.strokeStyle = "#d0b57c";
+        ctx.lineWidth = (r.width || 12) * scaleX + 16;
         ctx.stroke();
-        ctx.strokeStyle = "#2b7fa3";
+        ctx.strokeStyle = "#297da1";
         ctx.lineWidth = (r.width || 12) * scaleX;
         ctx.stroke();
         if (r.looped) {
-          ctx.fillStyle = "#2b7fa3";
+          ctx.fillStyle = "#297da1";
           ctx.fill();
         }
         ctx.restore();
       }
 
-      // Static map objects (buildings, bunkers, bridges, trees, rocks, bushes)
       for (const o of layout.objects || []) {
         const p = this._worldToTerrain(o.pos.x, o.pos.y, tw, th);
         const t = String(o.type || "");
-        const s = Number(o.scale || 1);
+        const s = Number(o.scale || 1) * (tw / 960);
         if (t.includes("bunker") || t.includes("structure")) {
-          ctx.fillStyle = "rgba(38, 42, 48, 0.72)";
+          ctx.fillStyle = "rgba(32, 37, 44, 0.80)";
           ctx.fillRect(p.x - 8 * s, p.y - 8 * s, 16 * s, 16 * s);
-          ctx.strokeStyle = "rgba(255,255,255,0.22)";
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = "rgba(255,255,255,0.28)";
+          ctx.lineWidth = 1.6;
           ctx.strokeRect(p.x - 8 * s, p.y - 8 * s, 16 * s, 16 * s);
         } else if (t.includes("bridge")) {
-          ctx.fillStyle = "#8d6e4c";
+          ctx.fillStyle = "#8e6d48";
           ctx.fillRect(p.x - 11 * s, p.y - 5 * s, 22 * s, 10 * s);
+          ctx.strokeStyle = "rgba(38,24,12,0.5)";
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(p.x - 11 * s, p.y - 5 * s, 22 * s, 10 * s);
         } else if (t.includes("building") || t.includes("house") || t.includes("mansion") || t.includes("warehouse") || t.includes("barn") || t.includes("shack") || t.includes("bank") || t.includes("police") || t.includes("hut") || t.includes("saloon") || t.includes("cabin") || t.includes("gazebo") || t.includes("greenhouse") || t.includes("club")) {
-          ctx.fillStyle = "rgba(92, 68, 52, 0.85)";
+          ctx.fillStyle = "rgba(0,0,0,0.24)";
+          ctx.fillRect(p.x - 8 * s + 3, p.y - 6 * s + 4, 18 * s, 14 * s);
+          ctx.fillStyle = "rgba(96, 70, 52, 0.90)";
           ctx.fillRect(p.x - 9 * s, p.y - 7 * s, 18 * s, 14 * s);
-          ctx.strokeStyle = "rgba(20, 14, 10, 0.65)";
-          ctx.lineWidth = 1.2;
+          ctx.fillStyle = "rgba(132, 98, 72, 0.65)";
+          ctx.fillRect(p.x - 9 * s, p.y - 7 * s, 18 * s, 5 * s);
+          ctx.strokeStyle = "rgba(18, 12, 8, 0.72)";
+          ctx.lineWidth = 1.8;
           ctx.strokeRect(p.x - 9 * s, p.y - 7 * s, 18 * s, 14 * s);
         } else if (t.includes("tree")) {
           ctx.beginPath();
+          ctx.arc(p.x + 1.5, p.y + 2, 4.3 * s, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(0,0,0,0.18)";
+          ctx.fill();
+          ctx.beginPath();
           ctx.arc(p.x, p.y, 4.2 * s, 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(38, 72, 28, 0.72)";
+          ctx.fillStyle = "rgba(38, 76, 28, 0.78)";
           ctx.fill();
         } else if (t.includes("bush")) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, 3.0 * s, 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(48, 96, 36, 0.72)";
+          ctx.fillStyle = "rgba(46, 98, 34, 0.78)";
           ctx.fill();
         } else if (t.includes("stone") || t.includes("rock")) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, 3.2 * s, 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(110, 118, 126, 0.85)";
+          ctx.fillStyle = "rgba(116, 124, 134, 0.88)";
           ctx.fill();
         }
       }
 
-      // Place names
       ctx.save();
-      ctx.font = "700 11px 'Segoe UI', sans-serif";
+      ctx.font = "800 24px 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       for (const pl of layout.places || []) {
         const p = this._worldToTerrain(pl.pos.x, pl.pos.y, tw, th);
-        ctx.fillStyle = "rgba(0,0,0,0.6)";
-        ctx.fillText(pl.name, p.x + 1, p.y + 1);
-        ctx.fillStyle = "rgba(255,255,255,0.72)";
+        ctx.fillStyle = "rgba(0,0,0,0.68)";
+        ctx.fillText(pl.name, p.x + 2, p.y + 2);
+        ctx.fillStyle = "rgba(255,255,255,0.82)";
         ctx.fillText(pl.name, p.x, p.y);
       }
       ctx.restore();
     }
 
     /* ============================================================
-       HUD, CONTROL GROUPS & FILTER CHIPS
+       FORMATION MATH & PER-UNIT COMMAND ISSUANCE
+       ============================================================ */
+    _computeGridPositions(wx, wy, count, spacingKey = this.deploySpacing) {
+      const gap = SPACING_UNITS[spacingKey] || 5.8;
+      const n = clampLineCount(count);
+      const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+      const rows = Math.ceil(n / cols);
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        const r = Math.floor(i / cols);
+        const c = i % cols;
+        out.push({
+          x: Math.round((wx + (c - (cols - 1) * 0.5) * gap) * 10) / 10,
+          y: Math.round((wy + (r - (rows - 1) * 0.5) * gap) * 10) / 10,
+        });
+      }
+      return out;
+    }
+
+    _computeLineFormationPositions(p1, p2, count, spacingKey = this.deploySpacing) {
+      const n = clampLineCount(count);
+      if (n === 1) return [{ x: Math.round(p1.x * 10) / 10, y: Math.round(p1.y * 10) / 10 }];
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const len = Math.max(6, Math.hypot(dx, dy));
+      const ux = dx / len;
+      const uy = dy / len;
+      // Normal facing perpendicular to drawn line (toward enemy/center heuristic)
+      let nx = -uy;
+      let ny = ux;
+      const midX = (p1.x + p2.x) * 0.5;
+      const midY = (p1.y + p2.y) * 0.5;
+      const cx = this.mapW * 0.5 - midX;
+      const cy = this.mapH * 0.5 - midY;
+      if (nx * cx + ny * cy < 0) { nx = -nx; ny = -ny; }
+
+      const gap = SPACING_UNITS[spacingKey] || 5.8;
+      const maxPerRank = Math.max(2, Math.min(18, Math.floor(len / Math.max(3.2, gap * 0.72)) + 1));
+      const out = [];
+      let placed = 0;
+      let rank = 0;
+      while (placed < n) {
+        const inRank = Math.min(n - placed, maxPerRank);
+        for (let i = 0; i < inRank; i++) {
+          const t = inRank <= 1 ? 0.5 : i / (inRank - 1);
+          const x = p1.x + ux * (len * t) - nx * (rank * gap);
+          const y = p1.y + uy * (len * t) - ny * (rank * gap);
+          out.push({ x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 });
+          placed++;
+        }
+        rank++;
+      }
+      out._facing = { nx, ny, midX, midY };
+      return out;
+    }
+
+    _sampleBrushPositions(points, count) {
+      const n = clampLineCount(count);
+      if (!points.length) return [];
+      if (points.length === 1) return this._computeGridPositions(points[0].x, points[0].y, n);
+      const cum = [0];
+      let total = 0;
+      for (let i = 1; i < points.length; i++) {
+        total += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+        cum.push(total);
+      }
+      if (total < 1) return this._computeGridPositions(points[0].x, points[0].y, n);
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        const target = n === 1 ? total * 0.5 : (i / (n - 1)) * total;
+        let seg = 1;
+        while (seg < cum.length - 1 && cum[seg] < target) seg++;
+        const s0 = cum[seg - 1];
+        const s1 = cum[seg];
+        const t = s1 > s0 ? (target - s0) / (s1 - s0) : 0;
+        const x = points[seg - 1].x + (points[seg].x - points[seg - 1].x) * t;
+        const y = points[seg - 1].y + (points[seg].y - points[seg - 1].y) * t;
+        out.push({ x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 });
+      }
+      return out;
+    }
+
+    _issueMoveOrDeploy(positions, stance = this.activeStance, rippleLabel = null, rippleColor = null) {
+      if (!this.view || this.selectedUnitIds.size === 0 || !positions.length) return;
+      const unitIds = [...this.selectedUnitIds];
+      const cx = positions.reduce((s, p) => s + p.x, 0) / positions.length;
+      const cy = positions.reduce((s, p) => s + p.y, 0) / positions.length;
+
+      if (this.view.phase === "deployment") {
+        const placements = unitIds.map((uid, i) => ({
+          botUnitId: uid,
+          x: positions[i % positions.length].x,
+          y: positions[i % positions.length].y,
+        }));
+        this.callbacks.sendWs?.({ type: "commander_deploy", placements });
+        this.ripples.push({ x: cx, y: cy, color: "#fae39c", bornAt: performance.now(), ttl: 680, maxR: 26, label: rippleLabel || "DÀN QUÂN" });
+        if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
+        return;
+      }
+
+      const baseOrderId = this.orderSeq++;
+      const radius = stance === "hold" ? 14 : 10;
+      const unitOrders = unitIds.map((uid, i) => ({
+        botUnitId: uid,
+        orderId: baseOrderId,
+        stance,
+        x: positions[i % positions.length].x,
+        y: positions[i % positions.length].y,
+        radius,
+      }));
+      const summaryOrder = {
+        orderId: baseOrderId,
+        stance,
+        x: Math.round(cx * 10) / 10,
+        y: Math.round(cy * 10) / 10,
+        radius,
+      };
+      this.callbacks.onIssueOrder?.({ unitIds, order: summaryOrder, unitOrders });
+      if (stance !== "free") {
+        this.ripples.push({
+          x: cx,
+          y: cy,
+          color: rippleColor || STANCE_COLORS[stance] || "#fae39c",
+          bornAt: performance.now(),
+          ttl: 900,
+          maxR: stance === "hold" ? 24 : 32,
+          label: rippleLabel || STANCE_LABELS[stance],
+        });
+      }
+    }
+
+    _issueQuickStance(action) {
+      if (!this.view) return;
+      if (action === "hotspot") {
+        this._jumpToHotspot();
+        return;
+      }
+      if (this.selectedUnitIds.size === 0) {
+        this.callbacks.onToast?.("Hãy chọn ít nhất 1 nhóm quân trước.", "");
+        return;
+      }
+      const selected = this._getSelectedAllies();
+      if (!selected.length) return;
+
+      if (action === "free") {
+        this.activeStance = "attack_move";
+        this._syncStanceUI();
+        const unitIds = [...this.selectedUnitIds];
+        const baseOrderId = this.orderSeq++;
+        const unitOrders = unitIds.map((uid) => ({ botUnitId: uid, orderId: baseOrderId, stance: "free" }));
+        this.callbacks.onIssueOrder?.({ unitIds, order: { orderId: baseOrderId, stance: "free" }, unitOrders });
+        this.callbacks.onToast?.(`Đã trả quyền AI tự do cho ${unitIds.length} quân.`, "");
+        return;
+      }
+      if (action === "hold") {
+        const positions = selected.map((u) => ({ x: Math.round(u.pos.x * 10) / 10, y: Math.round(u.pos.y * 10) / 10 }));
+        this._issueMoveOrDeploy(positions, "hold", "CỐ THỦ TẠI CHỖ");
+        return;
+      }
+      if (action === "retreat") {
+        const gx = this.view.gas?.posNew?.x ?? this.mapW * 0.5;
+        const gy = this.view.gas?.posNew?.y ?? this.mapH * 0.5;
+        const positions = this._computeGridPositions(gx, gy, selected.length, "wide");
+        this._issueMoveOrDeploy(positions, "force_march", "RÚT LUI AN TOÀN", "#fbbf24");
+        return;
+      }
+      if (action === "rally_spectate") {
+        const pos = this._getSpectatedPos();
+        if (!pos) return;
+        const positions = this._computeGridPositions(pos.x, pos.y, selected.length, "normal");
+        this._issueMoveOrDeploy(positions, "force_march", "VIỆN BINH!", "#4ef2e4");
+        return;
+      }
+      this.activeStance = action === "force_march" ? "force_march" : "attack_move";
+      this._syncStanceUI();
+    }
+
+    _jumpToHotspot() {
+      const now = performance.now();
+      this.hotspots = this.hotspots.filter((h) => now - h.bornAt < h.ttl);
+      if (!this.hotspots.length) {
+        this.callbacks.onToast?.("Chưa có điểm nóng giao tranh mới.", "");
+        return;
+      }
+      const latest = this.hotspots[this.hotspots.length - 1];
+      if (this.viewMode === "spectate") this.exitSpectateToMap({ zoom: 1.9, centerOnLiveCam: false });
+      this.cam.x = latest.x;
+      this.cam.y = latest.y;
+      if (this.cam.zoom < 1.5) this.cam.zoom = 1.85;
+      this._clampCam();
+      this._updateTierBadge();
+    }
+
+    _syncStanceUI() {
+      document.querySelectorAll("[data-cmd-action]").forEach((btn) => {
+        const act = btn.dataset.cmdAction;
+        btn.classList.toggle("active", act === this.activeStance);
+      });
+    }
+
+    _syncBrushUI() {
+      document.getElementById("btn-cmd-brush-mode")?.classList.toggle("active", this.brushMode);
+      if (this.canvas) this.canvas.style.cursor = this.brushMode ? "cell" : "crosshair";
+    }
+
+    /* ============================================================
+       HUD & CONTROL GROUPS
        ============================================================ */
     _updateHud() {
       const v = this.view;
@@ -449,7 +1164,7 @@
         phasePill.textContent = "DÀN TRẬN";
         phasePill.classList.remove("combat");
         mainClock.textContent = fmtClock(v.deployTimeLeft);
-        gasInfo.textContent = "Đặt đội hình trước giờ G";
+        gasInfo.textContent = "Kéo phải để vẽ mặt trận";
         deployBanner?.classList.remove("hidden");
         const totalCmds = this.room?.playerCount || 2;
         const readyCnt = (v.readyCommanders || []).length;
@@ -465,58 +1180,22 @@
         deployBanner?.classList.add("hidden");
       }
 
-      // Faction alive chips
       const hud = document.getElementById("cmd-factions-hud");
       if (hud && this.room?.factions) {
         const statsMap = new Map((v.factionStats || []).map((s) => [s.teamId, s]));
         hud.innerHTML = this.room.factions.map((f) => {
           const st = statsMap.get(f.id) || { alive: 0, total: f.usedBots || 0, kills: 0 };
           const isMine = f.id === v.factionId;
-          return `<div class="cmd-faction-chip" style="--f-color:${f.color}${isMine ? ";border-color:rgba(250,227,156,0.75)" : ""}">
-            <span>${f.name}${isMine ? " (Bạn)" : ""}</span>
+          return `<div class="cmd-faction-chip" style="--f-color:${escapeHtml(f.color)}${isMine ? ";box-shadow:inset 0 -2px 0 rgba(250,227,156,0.9),0 8px 24px rgba(0,0,0,0.45)" : ""}">
+            <span>${escapeHtml(f.name)}${isMine ? " (Bạn)" : ""}</span>
             <span>Sống: ${st.alive}/${st.total}</span>
             <span>Kills: ${st.kills}</span>
           </div>`;
         }).join("");
       }
 
-      // Selection count + Filter chips
       const selEl = document.getElementById("cmd-selected-count");
       if (selEl) selEl.textContent = `${this.selectedUnitIds.size} quân đang chọn`;
-
-      const chipsBox = document.getElementById("cmd-filter-chips");
-      if (chipsBox) {
-        const myAllies = (v.allies || []).filter((a) => a.commanderId === this.myId && a.botUnitId);
-        const byBase = new Map();
-        let scopeCnt = 0;
-        for (const a of myAllies) {
-          const base = String(a.botLabel || a.name || "Bot").replace(/_\d+$/, "");
-          byBase.set(base, (byBase.get(base) || 0) + 1);
-          if (scopeIsOp(a.scope)) scopeCnt++;
-        }
-        const btns = [`<button class="cmd-filter-btn" data-flt="__all">Tất cả (${myAllies.length})</button>`];
-        for (const [label, cnt] of byBase.entries()) {
-          btns.push(`<button class="cmd-filter-btn" data-flt="${label}">${label} (${cnt})</button>`);
-        }
-        if (scopeCnt > 0) {
-          btns.push(`<button class="cmd-filter-btn scope" data-flt="__scope">🔭 Ống ngắm 4x+ (${scopeCnt})</button>`);
-        }
-        chipsBox.innerHTML = btns.join("");
-        chipsBox.querySelectorAll("[data-flt]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const key = btn.dataset.flt;
-            this.selectedUnitIds.clear();
-            for (const a of myAllies) {
-              const base = String(a.botLabel || a.name || "Bot").replace(/_\d+$/, "");
-              if (key === "__all" || (key === "__scope" && scopeIsOp(a.scope)) || base === key) {
-                this.selectedUnitIds.add(a.botUnitId);
-              }
-            }
-            this._updateHud();
-            if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
-          });
-        });
-      }
     }
 
     _updateControlGroupButtons() {
@@ -529,65 +1208,13 @@
     }
 
     /* ============================================================
-       COMMAND ISSUANCE & RADIAL WHEEL
+       RADIAL WHEEL
        ============================================================ */
-    _issueMoveOrDeploy(wx, wy, stance = "attack_move") {
-      if (!this.view || this.selectedUnitIds.size === 0) return;
-      const unitIds = [...this.selectedUnitIds];
-
-      if (this.view.phase === "deployment") {
-        const n = unitIds.length;
-        const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
-        const placements = unitIds.map((uid, i) => {
-          const r = Math.floor(i / cols);
-          const c = i % cols;
-          const offX = (c - (cols - 1) * 0.5) * 6.0;
-          const offY = (r - (Math.ceil(n / cols) - 1) * 0.5) * 6.0;
-          return { botUnitId: uid, x: Math.round((wx + offX) * 10) / 10, y: Math.round((wy + offY) * 10) / 10 };
-        });
-        if (this.callbacks.sendWs) {
-          this.callbacks.sendWs({ type: "commander_deploy", placements });
-        }
-        this.ripples.push({ x: wx, y: wy, color: "#fae39c", bornAt: performance.now(), ttl: 650, maxR: 26 });
-        return;
-      }
-
-      const order = {
-        orderId: this.orderSeq++,
-        stance,
-        x: Math.round(wx * 10) / 10,
-        y: Math.round(wy * 10) / 10,
-        radius: stance === "hold" ? 14 : 10,
-      };
-      if (this.callbacks.onIssueOrder) {
-        this.callbacks.onIssueOrder({ unitIds, order });
-      }
-      if (stance !== "free") {
-        this.ripples.push({
-          x: wx,
-          y: wy,
-          color: STANCE_COLORS[stance] || "#fae39c",
-          bornAt: performance.now(),
-          ttl: 850,
-          maxR: stance === "hold" ? 22 : 30,
-          label: STANCE_LABELS[stance],
-        });
-      }
-    }
-
     openRadial(clientX, clientY, worldX, worldY) {
       const wheel = document.getElementById("cmd-radial-wheel");
       if (!wheel) return;
       const isOrderMode = this.view?.phase === "combat" && this.selectedUnitIds.size > 0;
-      this.radial = {
-        open: true,
-        mode: isOrderMode ? "order" : "ping",
-        screenX: clientX,
-        screenY: clientY,
-        worldX,
-        worldY,
-        hoverDir: null,
-      };
+      this.radial = { open: true, mode: isOrderMode ? "order" : "ping", screenX: clientX, screenY: clientY, worldX, worldY, hoverDir: null };
       wheel.style.left = `${Math.max(130, Math.min(window.innerWidth - 130, clientX))}px`;
       wheel.style.top = `${Math.max(130, Math.min(window.innerHeight - 130, clientY))}px`;
 
@@ -605,7 +1232,7 @@
         document.getElementById("rad-center-lbl").textContent = "PING";
         document.getElementById("rad-top-lbl").textContent = "Tấn Công";
         document.getElementById("rad-top-sub").textContent = "Báo mục tiêu";
-        document.getElementById("rad-right-lbl").textContent = "Cần Trinh Sát";
+        document.getElementById("rad-right-lbl").textContent = "Trinh Sát";
         document.getElementById("rad-right-sub").textContent = "Soi tầm nhìn";
         document.getElementById("rad-bottom-lbl").textContent = "Tập Kết";
         document.getElementById("rad-bottom-sub").textContent = "Hội quân";
@@ -626,12 +1253,16 @@
       if (!dir) return;
       if (mode === "order") {
         const stanceMap = { top: "attack_move", right: "force_march", bottom: "hold", left: "free" };
-        this._issueMoveOrDeploy(worldX, worldY, stanceMap[dir] || "attack_move");
+        const st = stanceMap[dir] || "attack_move";
+        if (st === "free") {
+          this._issueQuickStance("free");
+        } else {
+          const pos = this._computeGridPositions(worldX, worldY, this.selectedUnitIds.size, this.deploySpacing);
+          this._issueMoveOrDeploy(pos, st);
+        }
       } else {
         const pingMap = { top: "attack", right: "scout", bottom: "rally", left: "danger" };
-        if (this.callbacks.sendWs) {
-          this.callbacks.sendWs({ type: "commander_ping", kind: pingMap[dir] || "rally", x: worldX, y: worldY });
-        }
+        this.callbacks.sendWs?.({ type: "commander_ping", kind: pingMap[dir] || "rally", x: worldX, y: worldY });
       }
     }
 
@@ -641,31 +1272,98 @@
     _bindEvents() {
       window.addEventListener("resize", () => { if (this.active) this._resize(); });
 
+      // Listen for 60fps camera sync from embedded Survev WebGL iframe
+      window.addEventListener("message", (ev) => {
+        if (!this.active) return;
+        const msg = ev.data;
+        if (!msg || typeof msg !== "object") return;
+        if (msg.type === "cmd_bridge_ready") {
+          if (this.viewMode === "spectate") {
+            this.liveFallbackFollowId = 0;
+            this._showLiveFrame();
+            if (this.spectateTargetId > 0) {
+              this.liveFrame?.contentWindow?.postMessage({ type: "cmd_select_player", playerId: this.spectateTargetId }, "*");
+            }
+          }
+          return;
+        }
+        if (msg.type === "cmd_cam_sync") {
+          this.liveCam = {
+            camX: Number(msg.camX) || 480,
+            camY: Number(msg.camY) || 480,
+            z: Math.max(0.1, Number(msg.z) || 16),
+            screenW: Number(msg.screenW) || window.innerWidth,
+            screenH: Number(msg.screenH) || window.innerHeight,
+            activePlayerId: Number(msg.activePlayerId) || 0,
+            spectating: Boolean(msg.spectating),
+            lastTs: performance.now(),
+          };
+          if (this.viewMode === "spectate") {
+            this.liveFallbackFollowId = 0;
+            if (this.liveFrame?.classList.contains("hidden") || !this.liveFrame?.classList.contains("live-visible")) {
+              this._showLiveFrame();
+            }
+          }
+        }
+      });
+
       window.addEventListener("keydown", (e) => {
         if (!this.active) return;
         const tag = e.target?.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
         const k = e.key.toLowerCase();
-        if (k === " ") { this.spaceHeld = true; return; }
+        if (k === " ") {
+          e.preventDefault();
+          if (!e.repeat) this._jumpToHotspot();
+          this.spaceHeld = true;
+          return;
+        }
         this.keysDown.add(k);
 
-        if (k === "escape") {
+        if (k === "g") {
+          e.preventDefault();
+          this.toggleSpectateMode();
+        } else if (k === "escape") {
           this.closeRadial();
-          this.selectedUnitIds.clear();
-          this._updateHud();
+          if (this.brushMode) { this.brushMode = false; this._syncBrushUI(); }
+          else if (this.viewMode === "spectate") this.exitSpectateToMap({ centerOnLiveCam: false });
+          else { this.selectedUnitIds.clear(); this._updateHud(); this._renderSquadDock(); }
+        } else if (k === "b" && this.view?.phase === "deployment") {
+          this.brushMode = !this.brushMode;
+          this._syncBrushUI();
+        } else if (k === "tab" || k === "q" || k === "e") {
+          if (this.viewMode === "spectate") {
+            e.preventDefault();
+            this.stepSpectate(k === "q" ? -1 : 1);
+          }
+        } else if (k === "f" && this.viewMode === "spectate") {
+          this._issueQuickStance("rally_spectate");
+        } else if (k === "r" && this.view?.phase === "combat") {
+          this._issueQuickStance("retreat");
+        } else if (k === "h" && this.view?.phase === "combat") {
+          this._issueQuickStance("hold");
+        } else if (k === "m" && this.view?.phase === "combat") {
+          this._issueQuickStance("force_march");
+        } else if (k === "x" && this.view?.phase === "combat") {
+          this._issueQuickStance("free");
+        } else if (k === "a" && !e.ctrlKey && !e.metaKey && this.view?.phase === "combat") {
+          this._issueQuickStance("attack_move");
+        } else if (k === "v") {
+          const w = this.screenToWorld(this.pointerScreen.x, this.pointerScreen.y);
+          this.openRadial(this.pointerScreen.x, this.pointerScreen.y, w.x, w.y);
         } else if (e.ctrlKey && k === "a") {
           e.preventDefault();
           this.selectedUnitIds.clear();
-          for (const a of this.view?.allies || []) {
-            if (a.commanderId === this.myId && a.botUnitId) this.selectedUnitIds.add(a.botUnitId);
-          }
+          for (const a of this._getMyAllies()) this.selectedUnitIds.add(a.botUnitId);
           this._updateHud();
+          this._renderSquadDock();
         } else if (["1", "2", "3", "4", "5"].includes(k)) {
           const num = Number(k);
           if (e.ctrlKey || e.metaKey) {
             e.preventDefault();
             this.controlGroups[num] = [...this.selectedUnitIds];
             this._updateControlGroupButtons();
+            this.callbacks.onToast?.(`Đã lưu Nhóm ${num} (${this.selectedUnitIds.size} quân).`, "");
           } else {
             this._recallControlGroup(num);
           }
@@ -687,22 +1385,62 @@
           const sx = e.clientX - rect.left;
           const sy = e.clientY - rect.top;
           const w = this.screenToWorld(sx, sy);
+          this.pointerScreen = { x: sx, y: sy };
 
           if (e.button === 2) {
-            this.openRadial(e.clientX, e.clientY, w.x, w.y);
+            if (e.altKey) {
+              this.openRadial(e.clientX, e.clientY, w.x, w.y);
+              return;
+            }
+            if (this.selectedUnitIds.size === 0) {
+              this.openRadial(e.clientX, e.clientY, w.x, w.y);
+              return;
+            }
+            this.dragMode = "formation";
+            this.dragStart = { x: sx, y: sy };
+            this.dragCur = { x: sx, y: sy };
+            this.dragWorldStart = w;
+            this.dragWorldCur = w;
             return;
           }
+
           if (this.radial.open && e.button === 0) {
             this.closeRadial();
             return;
           }
-          if (e.button === 1 || (e.button === 0 && this.spaceHeld)) {
+
+          if (e.button === 1 || (e.button === 0 && this.spaceHeld && this.viewMode === "map")) {
             this.dragMode = "pan";
             this.dragStart = { x: e.clientX, y: e.clientY };
             this.panCamStart = { x: this.cam.x, y: this.cam.y };
             return;
           }
+
           if (e.button === 0) {
+            // Paint Brush Deploy Mode
+            if (this.brushMode && this.view?.phase === "deployment" && this.selectedUnitIds.size > 0) {
+              this.dragMode = "brush";
+              this.brushPoints = [w];
+              return;
+            }
+            // Deployment Squad Anchor Handle drag
+            if (this.view?.phase === "deployment" && this.viewMode === "map") {
+              const anchor = this._findAnchorAt(sx, sy);
+              if (anchor) {
+                const startPosMap = new Map();
+                for (const u of anchor.squad.units) {
+                  startPosMap.set(u.botUnitId, { x: u.pos.x, y: u.pos.y });
+                }
+                this.selectedUnitIds = new Set(anchor.unitIds);
+                this.anchorDragSquad = { unitIds: anchor.unitIds, startPosMap, origCx: anchor.cx, origCy: anchor.cy };
+                this.dragMode = "anchor";
+                this.dragWorldStart = w;
+                this.dragWorldCur = w;
+                this._updateHud();
+                this._renderSquadDock();
+                return;
+              }
+            }
             this.dragMode = "box";
             this.dragStart = { x: sx, y: sy };
             this.dragCur = { x: sx, y: sy };
@@ -711,6 +1449,25 @@
 
         window.addEventListener("pointermove", (e) => {
           if (!this.active) return;
+          const rect = this.canvas.getBoundingClientRect();
+          const sx = e.clientX - rect.left;
+          const sy = e.clientY - rect.top;
+          this.pointerScreen = { x: sx, y: sy };
+          const w = this.screenToWorld(sx, sy);
+
+          if (this.radial.open && (e.buttons & 2)) {
+            const dx = e.clientX - this.radial.screenX;
+            const dy = e.clientY - this.radial.screenY;
+            let nextDir = null;
+            if (Math.hypot(dx, dy) > 32) {
+              nextDir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "bottom" : "top");
+            }
+            this.radial.hoverDir = nextDir;
+            document.querySelectorAll("#cmd-radial-wheel .radial-slice").forEach((el) => {
+              el.classList.toggle("active", el.dataset.rdir === nextDir);
+            });
+          }
+
           if (this.dragMode === "pan") {
             const dx = e.clientX - this.dragStart.x;
             const dy = e.clientY - this.dragStart.y;
@@ -718,25 +1475,85 @@
             this.cam.y = this.panCamStart.y + dy / this.cam.zoom;
             this._clampCam();
           } else if (this.dragMode === "box") {
-            const rect = this.canvas.getBoundingClientRect();
-            this.dragCur = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+            this.dragCur = { x: sx, y: sy };
+          } else if (this.dragMode === "formation") {
+            this.dragCur = { x: sx, y: sy };
+            this.dragWorldCur = w;
+          } else if (this.dragMode === "anchor") {
+            this.dragWorldCur = w;
+          } else if (this.dragMode === "brush") {
+            const last = this.brushPoints[this.brushPoints.length - 1];
+            if (!last || Math.hypot(w.x - last.x, w.y - last.y) >= 4) {
+              this.brushPoints.push(w);
+            }
+          } else {
+            this.hoverBot = this._findNearestMyAllyScreen(sx, sy, MAGNETIC_HIT_PX);
           }
         });
 
         window.addEventListener("pointerup", (e) => {
-          if (!this.active || !this.dragMode) return;
+          if (!this.active) return;
+          if (e.button === 2 && this.radial.open && this.radial.hoverDir) {
+            this._executeRadialDir(this.radial.hoverDir);
+            return;
+          }
+          if (!this.dragMode) return;
+
           if (this.dragMode === "pan") {
             this.dragMode = null;
             return;
           }
+          if (this.dragMode === "formation") {
+            const distPx = Math.hypot(this.dragCur.x - this.dragStart.x, this.dragCur.y - this.dragStart.y);
+            if (distPx > 22) {
+              // Formation Line-Drag!
+              const positions = this._computeLineFormationPositions(this.dragWorldStart, this.dragWorldCur, this.selectedUnitIds.size, this.deploySpacing);
+              this._issueMoveOrDeploy(positions, this.activeStance, this.view?.phase === "deployment" ? "XẾP MẶT TRẬN" : "DÀN ĐỘI HÌNH");
+            } else {
+              // Quick Right-Click: Focus Target on enemy OR spaced move
+              const enemyHit = this._findNearestEnemyScreen(this.dragStart.x, this.dragStart.y, MAGNETIC_HIT_PX);
+              if (enemyHit && this.view?.phase === "combat") {
+                const ep = this._getSmoothEnemyPos(enemyHit);
+                const positions = this._computeGridPositions(ep.x, ep.y, this.selectedUnitIds.size, "tight");
+                this._issueMoveOrDeploy(positions, "attack_move", `TẬP TRUNG: ${enemyHit.botLabel || enemyHit.name}`, "#ef4444");
+              } else {
+                const positions = this._computeGridPositions(this.dragWorldStart.x, this.dragWorldStart.y, this.selectedUnitIds.size, this.deploySpacing);
+                this._issueMoveOrDeploy(positions, this.activeStance);
+              }
+            }
+            this.dragMode = null;
+            return;
+          }
+          if (this.dragMode === "anchor" && this.anchorDragSquad) {
+            const dx = this.dragWorldCur.x - this.dragWorldStart.x;
+            const dy = this.dragWorldCur.y - this.dragWorldStart.y;
+            if (Math.hypot(dx, dy) > 1.5) {
+              const placements = this.anchorDragSquad.unitIds.map((uid) => {
+                const p0 = this.anchorDragSquad.startPosMap.get(uid);
+                return { botUnitId: uid, x: Math.round((p0.x + dx) * 10) / 10, y: Math.round((p0.y + dy) * 10) / 10 };
+              });
+              this.callbacks.sendWs?.({ type: "commander_deploy", placements });
+              this.ripples.push({ x: this.anchorDragSquad.origCx + dx, y: this.anchorDragSquad.origCy + dy, color: "#fae39c", bornAt: performance.now(), ttl: 650, maxR: 28, label: "DỜI CỤM QUÂN" });
+            }
+            this.anchorDragSquad = null;
+            this.dragMode = null;
+            return;
+          }
+          if (this.dragMode === "brush") {
+            const positions = this._sampleBrushPositions(this.brushPoints, this.selectedUnitIds.size);
+            if (positions.length) {
+              this._issueMoveOrDeploy(positions, "attack_move", "RẢI ĐỘI HÌNH");
+            }
+            this.brushPoints = [];
+            this.dragMode = null;
+            return;
+          }
           if (this.dragMode === "box") {
-            const dx = this.dragCur.x - this.dragStart.x;
-            const dy = this.dragCur.y - this.dragStart.y;
-            const dist = Math.hypot(dx, dy);
+            const dist = Math.hypot(this.dragCur.x - this.dragStart.x, this.dragCur.y - this.dragStart.y);
             if (dist > 6) {
               this._boxSelect(this.dragStart.x, this.dragStart.y, this.dragCur.x, this.dragCur.y, e.shiftKey);
             } else {
-              this._handleLeftClick(this.dragStart.x, this.dragStart.y, e.shiftKey);
+              this._handleLeftClick(this.dragStart.x, this.dragStart.y, e.shiftKey, e.ctrlKey || e.metaKey);
             }
             this.dragMode = null;
           }
@@ -748,17 +1565,55 @@
           const rect = this.canvas.getBoundingClientRect();
           const sx = e.clientX - rect.left;
           const sy = e.clientY - rect.top;
+
+          // Tier 3 -> Scroll Out smoothly returns to Tier 2 at exact bot position!
+          if (this.viewMode === "spectate") {
+            if (e.deltaY > 0) {
+              this.exitSpectateToMap({ zoom: 2.65, centerOnLiveCam: true });
+            }
+            return;
+          }
+
+          // Zoom Detent at Max Tactical Zoom (3.6x) -> 2 deliberate scroll-in ticks enters Live Spectate
+          if (e.deltaY < 0 && this.cam.zoom >= MAX_TACTICAL_ZOOM - 0.04) {
+            const near = this._findNearestMyAllyScreen(sx, sy, 120) || this._findNearestMyAllyScreen(rect.width * 0.5, rect.height * 0.5, 160);
+            const now = performance.now();
+            if (near) {
+              this.detentBot = near;
+              const hint = document.getElementById("cmd-detent-hint");
+              if (hint) {
+                hint.textContent = `Cuộn thêm 1 nấc hoặc Double-click để nhập góc nhìn [${near.botLabel || near.name}]`;
+                hint.classList.remove("hidden");
+              }
+              if (now - this.detentLastTs < 950) {
+                this.detentCount++;
+              } else {
+                this.detentCount = 1;
+              }
+              this.detentLastTs = now;
+              if (this.detentCount >= 2) {
+                this.detentCount = 0;
+                void this.enterSpectate(near.id);
+              }
+            }
+            return;
+          }
+
+          this.detentCount = 0;
+          this.detentBot = null;
+          document.getElementById("cmd-detent-hint")?.classList.add("hidden");
+
           const before = this.screenToWorld(sx, sy);
-          const factor = e.deltaY < 0 ? 1.14 : 0.88;
+          const factor = e.deltaY < 0 ? 1.15 : 0.87;
           this.cam.zoom = Math.max(this.cam.minZoom, Math.min(this.cam.maxZoom, this.cam.zoom * factor));
           const after = this.screenToWorld(sx, sy);
           this.cam.x += before.x - after.x;
           this.cam.y += before.y - after.y;
           this._clampCam();
+          this._updateTierBadge();
         }, { passive: false });
       }
 
-      // Radial wheel slice clicks
       document.querySelectorAll("#cmd-radial-wheel .radial-slice").forEach((btn) => {
         btn.addEventListener("click", (e) => {
           e.stopPropagation();
@@ -766,46 +1621,65 @@
         });
       });
 
-      // Minimap jump / drag
       if (this.minimap) {
         const jumpFromEvent = (e) => {
           const rect = this.minimap.getBoundingClientRect();
           const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
           const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+          if (this.viewMode === "spectate") this.exitSpectateToMap({ zoom: 1.5, centerOnLiveCam: false });
           this.cam.x = nx * this.mapW;
           this.cam.y = (1 - ny) * this.mapH;
           this._clampCam();
+          this._updateTierBadge();
         };
-        this.minimap.addEventListener("pointerdown", (e) => {
-          this.dragMode = "minimap";
-          jumpFromEvent(e);
-        });
-        window.addEventListener("pointermove", (e) => {
-          if (this.dragMode === "minimap") jumpFromEvent(e);
-        });
-        window.addEventListener("pointerup", () => {
-          if (this.dragMode === "minimap") this.dragMode = null;
-        });
+        this.minimap.addEventListener("pointerdown", (e) => { this.dragMode = "minimap"; jumpFromEvent(e); });
+        window.addEventListener("pointermove", (e) => { if (this.dragMode === "minimap") jumpFromEvent(e); });
+        window.addEventListener("pointerup", () => { if (this.dragMode === "minimap") this.dragMode = null; });
       }
 
-      // Deployment presets + ready
+      // Deployment presets (apply to selected squad or ALL owned) + spacing + brush
       document.querySelectorAll("[data-deploy-preset]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          if (this.callbacks.sendWs) {
-            this.callbacks.sendWs({ type: "commander_deploy", preset: btn.dataset.deployPreset });
+          const payload = {
+            type: "commander_deploy",
+            preset: btn.dataset.deployPreset,
+            spacing: this.deploySpacing,
+          };
+          if (this.selectedUnitIds.size > 0 && this.selectedUnitIds.size < this._getMyAllies().length) {
+            payload.botUnitIds = [...this.selectedUnitIds];
           }
+          this.callbacks.sendWs?.(payload);
           if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
         });
       });
+      document.querySelectorAll("[data-deploy-spacing]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          this.deploySpacing = btn.dataset.deploySpacing || "normal";
+          document.querySelectorAll("[data-deploy-spacing]").forEach((b) => b.classList.toggle("active", b === btn));
+        });
+      });
+      document.getElementById("btn-cmd-brush-mode")?.addEventListener("click", () => {
+        this.brushMode = !this.brushMode;
+        this._syncBrushUI();
+      });
       document.getElementById("btn-cmd-deploy-ready")?.addEventListener("click", () => {
         this._myReady = !this._myReady;
-        if (this.callbacks.sendWs) {
-          this.callbacks.sendWs({ type: "commander_deploy_ready", ready: this._myReady });
-        }
+        this.callbacks.sendWs?.({ type: "commander_deploy_ready", ready: this._myReady });
         this._updateHud();
       });
 
-      // Control group buttons
+      // Spectate Field Bar buttons
+      document.getElementById("btn-cmd-spec-prev")?.addEventListener("click", () => this.stepSpectate(-1));
+      document.getElementById("btn-cmd-spec-next")?.addEventListener("click", () => this.stepSpectate(1));
+      document.getElementById("btn-cmd-spec-rally")?.addEventListener("click", () => this._issueQuickStance("rally_spectate"));
+      document.getElementById("btn-cmd-spec-map")?.addEventListener("click", () => this.exitSpectateToMap({ centerOnLiveCam: false }));
+
+      // Bottom Stance Quick Bar
+      document.querySelectorAll("[data-cmd-action]").forEach((btn) => {
+        btn.addEventListener("click", () => this._issueQuickStance(btn.dataset.cmdAction));
+      });
+
+      // Control groups 1..5
       document.querySelectorAll("#cmd-groups-bar .cg-btn").forEach((btn) => {
         btn.addEventListener("click", (e) => {
           const num = Number(btn.dataset.cg);
@@ -825,15 +1699,60 @@
       this.selectedUnitIds = new Set(ids);
       const now = performance.now();
       if (this.lastGroupTap.num === num && now - this.lastGroupTap.ts < 350) {
-        const allies = (this.view?.allies || []).filter((a) => this.selectedUnitIds.has(a.botUnitId));
+        const allies = this._getSelectedAllies();
         if (allies.length) {
-          this.cam.x = allies.reduce((s, a) => s + a.pos.x, 0) / allies.length;
-          this.cam.y = allies.reduce((s, a) => s + a.pos.y, 0) / allies.length;
-          this._clampCam();
+          if (this.viewMode === "spectate") {
+            void this.enterSpectate(allies[0].id);
+          } else {
+            this.cam.x = allies.reduce((s, a) => s + a.pos.x, 0) / allies.length;
+            this.cam.y = allies.reduce((s, a) => s + a.pos.y, 0) / allies.length;
+            this._clampCam();
+          }
         }
       }
       this.lastGroupTap = { num, ts: now };
       this._updateHud();
+      this._renderSquadDock();
+    }
+
+    _findAnchorAt(sx, sy) {
+      for (const an of this._renderedAnchors) {
+        if (Math.hypot(sx - an.sx, sy - an.sy) <= 18) return an;
+      }
+      return null;
+    }
+
+    _findBannerAt(sx, sy) {
+      for (const bn of this._renderedBanners) {
+        if (sx >= bn.sx - bn.w * 0.5 && sx <= bn.sx + bn.w * 0.5 && sy >= bn.sy - bn.h * 0.5 && sy <= bn.sy + bn.h * 0.5) {
+          return bn;
+        }
+      }
+      return null;
+    }
+
+    _findNearestMyAllyScreen(sx, sy, maxPx) {
+      let best = null;
+      let bestD = maxPx;
+      for (const a of this._getMyAllies()) {
+        const sp = this._getSmoothUnitPos(a);
+        const sc = this.worldToScreen(sp.x, sp.y);
+        const d = Math.hypot(sc.x - sx, sc.y - sy);
+        if (d < bestD) { bestD = d; best = a; }
+      }
+      return best;
+    }
+
+    _findNearestEnemyScreen(sx, sy, maxPx) {
+      let best = null;
+      let bestD = maxPx;
+      for (const e of this.view?.visibleEnemies || []) {
+        const sp = this._getSmoothEnemyPos(e);
+        const sc = this.worldToScreen(sp.x, sp.y);
+        const d = Math.hypot(sc.x - sx, sc.y - sy);
+        if (d < bestD) { bestD = d; best = e; }
+      }
+      return best;
     }
 
     _boxSelect(x1, y1, x2, y2, additive) {
@@ -842,53 +1761,70 @@
       const minY = Math.min(y1, y2);
       const maxY = Math.max(y1, y2);
       if (!additive) this.selectedUnitIds.clear();
-      for (const a of this.view?.allies || []) {
-        if (a.commanderId !== this.myId || !a.botUnitId) continue;
-        const sc = this.worldToScreen(a.pos.x, a.pos.y);
+      for (const a of this._getMyAllies()) {
+        const sp = this._getSmoothUnitPos(a);
+        const sc = this.worldToScreen(sp.x, sp.y);
         if (sc.x >= minX && sc.x <= maxX && sc.y >= minY && sc.y <= maxY) {
           this.selectedUnitIds.add(a.botUnitId);
         }
       }
       this._updateHud();
+      this._renderSquadDock();
       if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
     }
 
-    _handleLeftClick(sx, sy, additive) {
-      const w = this.screenToWorld(sx, sy);
-      const hitRadPx = 14;
-      let hit = null;
-      let bestDist = hitRadPx;
-      for (const a of this.view?.allies || []) {
-        if (a.commanderId !== this.myId || !a.botUnitId) continue;
-        const sc = this.worldToScreen(a.pos.x, a.pos.y);
-        const d = Math.hypot(sc.x - sx, sc.y - sy);
-        if (d < bestDist) { bestDist = d; hit = a; }
+    // LEFT CLICK = SELECTION ONLY (Never accidentally moves units!)
+    _handleLeftClick(sx, sy, additive, ctrlSelectType) {
+      const now = performance.now();
+
+      // 1. Check Tier 1 Squad Cluster Banners first
+      if (this.viewMode === "map" && this.cam.zoom < TIER1_MAX_ZOOM + 0.1) {
+        const bn = this._findBannerAt(sx, sy);
+        if (bn) {
+          if (!additive) this.selectedUnitIds.clear();
+          bn.unitIds.forEach((id) => this.selectedUnitIds.add(id));
+          if (this.lastClickTarget.kind === "banner" && this.lastClickTarget.id === bn.squad.key && now - this.lastClickTarget.ts < 360) {
+            void this.enterSpectate(bn.leadId);
+          }
+          this.lastClickTarget = { kind: "banner", id: bn.squad.key, ts: now };
+          this._updateHud();
+          this._renderSquadDock();
+          if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
+          return;
+        }
       }
 
+      // 2. Magnetic hit-test on individual bot (24px snap!)
+      const hit = this._findNearestMyAllyScreen(sx, sy, MAGNETIC_HIT_PX);
       if (hit) {
-        const now = performance.now();
-        if (this.lastClickUnit.id === hit.botUnitId && now - this.lastClickUnit.ts < 350) {
-          // Double-click selects all my bots with same base label
-          const base = String(hit.botLabel || hit.name || "").replace(/_\d+$/, "");
+        if (this.lastClickTarget.kind === "unit" && this.lastClickTarget.id === hit.botUnitId && now - this.lastClickTarget.ts < 360) {
+          // Double-click -> Instant Live Survev Spectate!
+          void this.enterSpectate(hit.id);
+          this.lastClickTarget = { kind: "", id: "", ts: 0 };
+          return;
+        }
+        if (ctrlSelectType) {
+          const base = baseBotLabel(hit);
           if (!additive) this.selectedUnitIds.clear();
-          for (const a of this.view?.allies || []) {
-            if (a.commanderId === this.myId && a.botUnitId && String(a.botLabel || a.name || "").replace(/_\d+$/, "") === base) {
-              this.selectedUnitIds.add(a.botUnitId);
-            }
+          for (const a of this._getMyAllies()) {
+            if (baseBotLabel(a) === base) this.selectedUnitIds.add(a.botUnitId);
           }
         } else {
           if (!additive) this.selectedUnitIds.clear();
           this.selectedUnitIds.add(hit.botUnitId);
         }
-        this.lastClickUnit = { id: hit.botUnitId, ts: now };
+        this.lastClickTarget = { kind: "unit", id: hit.botUnitId, ts: now };
         this._updateHud();
+        this._renderSquadDock();
         if (this.callbacks.onSelectSfx) this.callbacks.onSelectSfx();
         return;
       }
 
-      // Empty ground click with units selected -> quick Attack-Move (or Deploy move during deployment)
-      if (this.selectedUnitIds.size > 0) {
-        this._issueMoveOrDeploy(w.x, w.y, "attack_move");
+      // 3. Empty ground click -> clear selection cleanly
+      if (!additive && this.selectedUnitIds.size > 0) {
+        this.selectedUnitIds.clear();
+        this._updateHud();
+        this._renderSquadDock();
       }
     }
 
@@ -910,7 +1846,7 @@
     }
 
     /* ============================================================
-       60FPS RENDER LOOP
+       60FPS RENDER LOOP & SMOOTH INTERPOLATION
        ============================================================ */
     _startLoop() {
       if (this._rafId) cancelAnimationFrame(this._rafId);
@@ -919,6 +1855,7 @@
         if (!this.active) return;
         const dt = Math.min(0.05, (ts - this._lastFrameTs) / 1000);
         this._lastFrameTs = ts;
+        this._stepInterpolation(dt);
         this._stepCamera(dt);
         this._renderMain(ts);
         this._renderMinimap();
@@ -927,8 +1864,54 @@
       this._rafId = requestAnimationFrame(tick);
     }
 
+    _stepInterpolation(dt) {
+      const v = this.view;
+      if (!v) return;
+      const alpha = 1 - Math.exp(-16 * dt);
+      for (const a of v.allies || []) {
+        let s = this._unitSmooth.get(a.id);
+        if (!s) {
+          s = { x: a.pos.x, y: a.pos.y, dx: a.dir?.x ?? 1, dy: a.dir?.y ?? 0 };
+          this._unitSmooth.set(a.id, s);
+        } else {
+          s.x += (a.pos.x - s.x) * alpha;
+          s.y += (a.pos.y - s.y) * alpha;
+          if (a.dir) {
+            s.dx += (a.dir.x - s.dx) * alpha;
+            s.dy += (a.dir.y - s.dy) * alpha;
+          }
+        }
+      }
+      for (const e of v.visibleEnemies || []) {
+        let s = this._enemySmooth.get(e.id);
+        if (!s) {
+          s = { x: e.pos.x, y: e.pos.y, dx: e.dir?.x ?? 1, dy: e.dir?.y ?? 0 };
+          this._enemySmooth.set(e.id, s);
+        } else {
+          s.x += (e.pos.x - s.x) * alpha;
+          s.y += (e.pos.y - s.y) * alpha;
+          if (e.dir) {
+            s.dx += (e.dir.x - s.dx) * alpha;
+            s.dy += (e.dir.y - s.dy) * alpha;
+          }
+        }
+      }
+    }
+
     _stepCamera(dt) {
-      const speed = 460 / this.cam.zoom;
+      // Graceful fallback follow-cam when iframe live spectate isn't connected yet
+      if (this.viewMode === "spectate" && !this._isLiveCamActive() && this.liveFallbackFollowId) {
+        const u = (this.view?.allies || []).find((a) => a.id === this.liveFallbackFollowId);
+        if (u) {
+          const sp = this._getSmoothUnitPos(u);
+          this.cam.x += (sp.x - this.cam.x) * (1 - Math.exp(-8 * dt));
+          this.cam.y += (sp.y - this.cam.y) * (1 - Math.exp(-8 * dt));
+          this.cam.zoom = MAX_TACTICAL_ZOOM;
+        }
+        return;
+      }
+      if (this.viewMode === "spectate") return;
+      const speed = 490 / this.cam.zoom;
       let moved = false;
       if (this.keysDown.has("w") || this.keysDown.has("arrowup")) { this.cam.y += speed * dt; moved = true; }
       if (this.keysDown.has("s") || this.keysDown.has("arrowdown")) { this.cam.y -= speed * dt; moved = true; }
@@ -942,38 +1925,34 @@
       const fh = this.fogCanvas.height;
       const fctx = this.fogCtx;
 
-      // Layer 1: deep unexplored shroud
       fctx.globalCompositeOperation = "source-over";
       fctx.clearRect(0, 0, fw, fh);
-      fctx.fillStyle = "rgba(4, 8, 15, 0.88)";
+      fctx.fillStyle = "rgba(4, 8, 15, 0.86)";
       fctx.fillRect(0, 0, fw, fh);
 
-      // Layer 2: explored memory cells (dimmed terrain, zero enemies)
       fctx.globalCompositeOperation = "destination-out";
       const cw = fw / FOG_GRID;
       const ch = fh / FOG_GRID;
-      fctx.fillStyle = "rgba(0,0,0,0.44)";
+      fctx.fillStyle = "rgba(0,0,0,0.46)";
       for (let gy = 0; gy < FOG_GRID; gy++) {
         const row = gy * FOG_GRID;
         const dy = fh - (gy + 1) * ch;
         for (let gx = 0; gx < FOG_GRID; gx++) {
-          if (this.explored[row + gx]) {
-            fctx.fillRect(gx * cw, dy, cw + 0.5, ch + 0.5);
-          }
+          if (this.explored[row + gx]) fctx.fillRect(gx * cw, dy, cw + 0.5, ch + 0.5);
         }
       }
 
-      // Layer 3: active scope-driven vision circles (punch fully transparent with feathered edge)
       const allies = this.view?.allies || [];
       const sx = fw / this.mapW;
       const sy = fh / this.mapH;
       for (let i = 0; i < allies.length; i++) {
         const a = allies[i];
         if (!a || (a.health <= 0 && !a.downed)) continue;
+        const sp = this._getSmoothUnitPos(a);
         const radPx = (a.visionRad || 38) * sx;
-        const cx = a.pos.x * sx;
-        const cy = fh - a.pos.y * sy;
-        const grad = fctx.createRadialGradient(cx, cy, radPx * 0.88, cx, cy, radPx);
+        const cx = sp.x * sx;
+        const cy = fh - sp.y * sy;
+        const grad = fctx.createRadialGradient(cx, cy, radPx * 0.86, cx, cy, radPx);
         grad.addColorStop(0, "rgba(0,0,0,1)");
         grad.addColorStop(1, "rgba(0,0,0,0)");
         fctx.fillStyle = grad;
@@ -984,37 +1963,79 @@
       fctx.globalCompositeOperation = "source-over";
     }
 
+    _buildTier1Clusters() {
+      const clusters = [];
+      for (const sq of this.squads) {
+        const visited = new Uint8Array(sq.units.length);
+        for (let i = 0; i < sq.units.length; i++) {
+          if (visited[i]) continue;
+          visited[i] = 1;
+          const group = [sq.units[i]];
+          const p0 = this._getSmoothUnitPos(sq.units[i]);
+          for (let j = i + 1; j < sq.units.length; j++) {
+            if (visited[j]) continue;
+            const pj = this._getSmoothUnitPos(sq.units[j]);
+            if (Math.hypot(pj.x - p0.x, pj.y - p0.y) <= 72) {
+              visited[j] = 1;
+              group.push(sq.units[j]);
+            }
+          }
+          const cx = group.reduce((s, u) => s + this._getSmoothUnitPos(u).x, 0) / group.length;
+          const cy = group.reduce((s, u) => s + this._getSmoothUnitPos(u).y, 0) / group.length;
+          const hp = Math.round(group.reduce((s, u) => s + u.health, 0) / group.length);
+          const inCombat = group.some((u) => u.recentlyFired);
+          const orderUnit = group.find((u) => u.order);
+          const sel = group.some((u) => this.selectedUnitIds.has(u.botUnitId));
+          clusters.push({
+            squad: sq,
+            units: group,
+            unitIds: group.map((u) => u.botUnitId),
+            cx,
+            cy,
+            hp,
+            inCombat,
+            orderTarget: orderUnit?.order ? { x: orderUnit.order.x, y: orderUnit.order.y, stance: orderUnit.order.stance } : null,
+            selected: sel,
+            leadId: group[0]?.id || 0,
+          });
+        }
+      }
+      return clusters;
+    }
+
     _renderMain(now) {
       const ctx = this.ctx;
       if (!ctx) return;
       const w = this.canvas.clientWidth;
       const h = this.canvas.clientHeight;
-      ctx.fillStyle = "#08121e";
-      ctx.fillRect(0, 0, w, h);
+      this._renderedBanners = [];
+      this._renderedAnchors = [];
 
-      const tl = this.worldToScreen(0, this.mapH);
-      const br = this.worldToScreen(this.mapW, 0);
-      const drawW = br.x - tl.x;
-      const drawH = br.y - tl.y;
-
-      // 1. Cached terrain
-      ctx.drawImage(this.terrainCanvas, tl.x, tl.y, drawW, drawH);
-
-      // 2. 3-Layer Fog of War
-      this._renderFogCanvas();
-      ctx.drawImage(this.fogCanvas, tl.x, tl.y, drawW, drawH);
+      const isOverlayOnly = this._isLiveCamActive();
+      if (isOverlayOnly) {
+        // Tier 3: transparent tactical overlay directly over 60fps Survev WebGL canvas!
+        ctx.clearRect(0, 0, w, h);
+      } else {
+        ctx.fillStyle = "#08121e";
+        ctx.fillRect(0, 0, w, h);
+        const tl = this.worldToScreen(0, this.mapH);
+        const br = this.worldToScreen(this.mapW, 0);
+        ctx.drawImage(this.terrainCanvas, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+        this._renderFogCanvas();
+        ctx.drawImage(this.fogCanvas, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+      }
 
       const v = this.view;
       if (!v) return;
 
-      // 3. Deployment Zone highlight during 2-min setup phase
-      if (v.phase === "deployment" && v.deploymentZone) {
+      // Deployment Zone highlight (map modes)
+      if (!isOverlayOnly && v.phase === "deployment" && v.deploymentZone) {
         const z = v.deploymentZone;
         ctx.save();
-        const pulse = 0.20 + Math.sin(now / 360) * 0.06;
+        const pulse = 0.16 + Math.sin(now / 380) * 0.05;
         ctx.fillStyle = `rgba(250, 227, 156, ${pulse})`;
         ctx.strokeStyle = "#fae39c";
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = 2.4;
         ctx.setLineDash([10, 6]);
         if (z.shape === "aabb" && z.min && z.max) {
           const p1 = this.worldToScreen(z.min.x, z.max.y);
@@ -1031,152 +2052,241 @@
         ctx.restore();
       }
 
-      // 4. Visible Smokes & Airdrops
-      for (const sm of v.smokes || []) {
-        const p = this.worldToScreen(sm.pos.x, sm.pos.y);
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, sm.rad * this.cam.zoom, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(210, 220, 230, 0.36)";
-        ctx.fill();
-      }
-      for (const ad of v.airdrops || []) {
-        const p = this.worldToScreen(ad.pos.x, ad.pos.y);
-        ctx.save();
-        ctx.fillStyle = ad.landed ? "#f59e0b" : "#38bdf8";
-        ctx.strokeStyle = "#0b0f19";
-        ctx.lineWidth = 2;
-        ctx.fillRect(p.x - 6, p.y - 6, 12, 12);
-        ctx.strokeRect(p.x - 6, p.y - 6, 12, 12);
-        ctx.restore();
-      }
+      // Smokes, Airdrops & Gas (map modes only)
+      if (!isOverlayOnly) {
+        for (const sm of v.smokes || []) {
+          const p = this.worldToScreen(sm.pos.x, sm.pos.y);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, sm.rad * this.cam.zoom, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(210, 220, 230, 0.34)";
+          ctx.fill();
+        }
+        for (const ad of v.airdrops || []) {
+          const p = this.worldToScreen(ad.pos.x, ad.pos.y);
+          ctx.fillStyle = ad.landed ? "#f59e0b" : "#38bdf8";
+          ctx.fillRect(p.x - 6, p.y - 6, 12, 12);
+        }
+        if (v.gas && v.gas.mode > 0) {
+          const gc = this.worldToScreen(v.gas.currentPos.x, v.gas.currentPos.y);
+          const gr = v.gas.currentRad * this.cam.zoom;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(0, 0, w, h);
+          ctx.arc(gc.x, gc.y, Math.max(1, gr), 0, Math.PI * 2, true);
+          ctx.fillStyle = "rgba(239, 68, 68, 0.22)";
+          ctx.fill("evenodd");
+          ctx.beginPath();
+          ctx.arc(gc.x, gc.y, Math.max(1, gr), 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(248, 113, 113, 0.85)";
+          ctx.lineWidth = 2;
+          ctx.stroke();
 
-      // 5. Gas / Red Zone overlay
-      if (v.gas && v.gas.mode > 0) {
-        const gc = this.worldToScreen(v.gas.currentPos.x, v.gas.currentPos.y);
-        const gr = v.gas.currentRad * this.cam.zoom;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(0, 0, w, h);
-        ctx.arc(gc.x, gc.y, Math.max(1, gr), 0, Math.PI * 2, true);
-        ctx.fillStyle = "rgba(239, 68, 68, 0.24)";
-        ctx.fill("evenodd");
-        ctx.beginPath();
-        ctx.arc(gc.x, gc.y, Math.max(1, gr), 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(248, 113, 113, 0.85)";
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        const nc = this.worldToScreen(v.gas.posNew.x, v.gas.posNew.y);
-        ctx.beginPath();
-        ctx.arc(nc.x, nc.y, Math.max(1, v.gas.radNew * this.cam.zoom), 0, Math.PI * 2);
-        ctx.setLineDash([8, 6]);
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-        ctx.restore();
+          const nc = this.worldToScreen(v.gas.posNew.x, v.gas.posNew.y);
+          ctx.beginPath();
+          ctx.arc(nc.x, nc.y, Math.max(1, v.gas.radNew * this.cam.zoom), 0, Math.PI * 2);
+          ctx.setLineDash([8, 6]);
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
-      // 6. Order path lines for allied bots
+      // Order path lines
       const allies = v.allies || [];
       for (const a of allies) {
         if (!a.order) continue;
-        const p1 = this.worldToScreen(a.pos.x, a.pos.y);
+        const sp = this._getSmoothUnitPos(a);
+        const p1 = this.worldToScreen(sp.x, sp.y);
         const p2 = this.worldToScreen(a.order.x, a.order.y);
         const col = STANCE_COLORS[a.order.stance] || "#fae39c";
+        const isSel = a.commanderId === this.myId && this.selectedUnitIds.has(a.botUnitId);
+        if (!isSel && this.cam.zoom < TIER1_MAX_ZOOM && !isOverlayOnly) continue;
         ctx.save();
-        ctx.setLineDash([5, 5]);
+        ctx.setLineDash([6, 5]);
         ctx.strokeStyle = col;
-        ctx.globalAlpha = a.commanderId === this.myId ? 0.72 : 0.34;
-        ctx.lineWidth = a.commanderId === this.myId ? 1.5 : 1;
+        ctx.globalAlpha = isSel ? 0.85 : (a.commanderId === this.myId ? 0.48 : 0.25);
+        ctx.lineWidth = isSel ? 2 : 1.2;
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(p2.x, p2.y, a.order.stance === "hold" ? 6 : 4, 0, Math.PI * 2);
+        ctx.arc(p2.x, p2.y, a.order.stance === "hold" ? 6 : 3.5, 0, Math.PI * 2);
         ctx.fillStyle = col;
         ctx.fill();
         ctx.restore();
       }
 
-      // 7. Allied units
+      // Combat hotspots pulsing beacons (Tier 1 & 2)
+      if (!isOverlayOnly) {
+        this.hotspots = this.hotspots.filter((ht) => now - ht.bornAt < ht.ttl);
+        for (const ht of this.hotspots) {
+          const t = (now - ht.bornAt) / ht.ttl;
+          const p = this.worldToScreen(ht.x, ht.y);
+          const pulse = ((now / 450) % 1);
+          ctx.save();
+          ctx.globalAlpha = (1 - t) * (1 - pulse) * 0.72;
+          ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 12 + pulse * 36, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Allied units rendering (Tier 3 transparent rings vs Tier 2 mini soldiers vs Tier 1 dots + banners)
       const myFactionColor = FACTION_COLORS[(v.factionId - 1) % FACTION_COLORS.length] || "#3b82f6";
+      const showSoldiers = isOverlayOnly || this.cam.zoom >= TIER1_MAX_ZOOM - 0.1;
+
       for (const a of allies) {
-        const p = this.worldToScreen(a.pos.x, a.pos.y);
+        const sp = this._getSmoothUnitPos(a);
+        const p = this.worldToScreen(sp.x, sp.y);
+        if (p.x < -60 || p.x > w + 60 || p.y < -60 || p.y > h + 60) continue;
+
         const isMine = a.commanderId === this.myId;
         const isSel = isMine && this.selectedUnitIds.has(a.botUnitId);
-        const r = Math.max(4.5, Math.min(11, 5.2 * Math.sqrt(this.cam.zoom)));
+        const isHover = this.hoverBot && this.hoverBot.id === a.id;
+        const isDetent = this.detentBot && this.detentBot.id === a.id;
+        const sqColor = isMine ? this._getSquadColor(baseBotLabel(a)) : myFactionColor;
 
-        // Subtle OP Scope radar ring
-        if (scopeIsOp(a.scope)) {
+        if (isOverlayOnly) {
+          // Draw crisp tactical selection/tag rings around real WebGL players
+          const ringR = Math.max(18, this.liveCam.z * 1.35);
+          if (isSel || isHover) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, ringR, 0, Math.PI * 2);
+            ctx.strokeStyle = isSel ? "#fae39c" : "#4ef2e4";
+            ctx.lineWidth = isSel ? 2.8 : 1.8;
+            ctx.stroke();
+          }
+          if (isMine && (isSel || isHover || a.id === this.liveCam.activePlayerId)) {
+            ctx.font = "800 10px 'Segoe UI', sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillStyle = "rgba(0,0,0,0.65)";
+            ctx.fillText(a.botLabel || a.name, p.x + 1, p.y - ringR - 5);
+            ctx.fillStyle = isSel ? "#fae39c" : "#4ef2e4";
+            ctx.fillText(a.botLabel || a.name, p.x, p.y - ringR - 6);
+          }
+          continue;
+        }
+
+        const baseR = showSoldiers ? Math.max(6.2, Math.min(13.5, 4.6 * Math.sqrt(this.cam.zoom))) : Math.max(3.8, 4.2 * Math.sqrt(this.cam.zoom));
+
+        // Scope radar ring for 4x+
+        if (scopeIsOp(a.scope) && (showSoldiers || isSel)) {
           ctx.beginPath();
-          ctx.arc(p.x, p.y, r + 5 + Math.sin(now / 260) * 1.8, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, baseR + 6 + Math.sin(now / 260) * 1.8, 0, Math.PI * 2);
           ctx.strokeStyle = "rgba(78, 242, 228, 0.35)";
           ctx.lineWidth = 1.2;
           ctx.stroke();
         }
 
-        // Selection ring
+        // Hover / Selection / Detent halos
+        if (isHover || isDetent) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, baseR + (isDetent ? 9 : 6), 0, Math.PI * 2);
+          ctx.strokeStyle = isDetent ? "#4ef2e4" : "rgba(255,255,255,0.65)";
+          ctx.lineWidth = isDetent ? 2.4 : 1.6;
+          ctx.stroke();
+        }
         if (isSel) {
           ctx.beginPath();
-          ctx.arc(p.x, p.y, r + 3.5, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, baseR + 4, 0, Math.PI * 2);
           ctx.strokeStyle = "#fae39c";
-          ctx.lineWidth = 2.2;
+          ctx.lineWidth = 2.4;
           ctx.stroke();
         }
 
-        // Body dot
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = a.downed ? "#f59e0b" : (isMine ? "#0ac8b9" : myFactionColor);
-        ctx.fill();
-        ctx.strokeStyle = isSel ? "#fff" : "#070d16";
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
+        if (showSoldiers) {
+          // Top-down mini soldier body + weapon barrel + hands + muzzle flash
+          const ang = Math.atan2(-sp.dy, sp.dx);
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(ang);
 
-        // Aim tick
-        if (a.dir) {
+          const wp = weaponProfile(a.weapon);
+          if (wp.len > 0) {
+            // Gun barrel
+            ctx.fillStyle = "#111827";
+            ctx.fillRect(baseR * 0.25, -wp.width * 0.5 - 0.8, wp.len + 1.5, wp.width + 1.6);
+            ctx.fillStyle = wp.color;
+            ctx.fillRect(baseR * 0.25, -wp.width * 0.5, wp.len, wp.width);
+            if (a.recentlyFired) {
+              ctx.beginPath();
+              ctx.moveTo(baseR * 0.25 + wp.len, 0);
+              ctx.lineTo(baseR * 0.25 + wp.len + 9, -4.5);
+              ctx.lineTo(baseR * 0.25 + wp.len + 9, 4.5);
+              ctx.closePath();
+              ctx.fillStyle = "rgba(253, 224, 71, 0.92)";
+              ctx.fill();
+            }
+          }
+
+          // Hands
+          ctx.fillStyle = "#f2c6a0";
+          ctx.beginPath(); ctx.arc(baseR * 0.72, -baseR * 0.42, baseR * 0.28, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(baseR * 0.72, baseR * 0.42, baseR * 0.28, 0, Math.PI * 2); ctx.fill();
+
+          // Torso
           ctx.beginPath();
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x + a.dir.x * (r + 5), p.y - a.dir.y * (r + 5));
-          ctx.strokeStyle = "rgba(255,255,255,0.85)";
-          ctx.lineWidth = 1.4;
+          ctx.arc(0, 0, baseR, 0, Math.PI * 2);
+          ctx.fillStyle = a.downed ? "#f59e0b" : sqColor;
+          ctx.fill();
+          ctx.strokeStyle = isSel ? "#fff" : "#070d16";
+          ctx.lineWidth = 1.6;
           ctx.stroke();
+          ctx.restore();
+        } else {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, baseR, 0, Math.PI * 2);
+          ctx.fillStyle = a.downed ? "#f59e0b" : sqColor;
+          ctx.globalAlpha = 0.85;
+          ctx.fill();
+          ctx.globalAlpha = 1;
         }
 
         // HP bar when zoomed or injured
-        if (this.cam.zoom >= 0.8 || a.health < 99) {
-          const bw = 18;
-          ctx.fillStyle = "rgba(0,0,0,0.68)";
-          ctx.fillRect(p.x - bw * 0.5, p.y - r - 6, bw, 3);
+        if (showSoldiers || a.health < 99) {
+          const bw = 20;
+          ctx.fillStyle = "rgba(0,0,0,0.72)";
+          ctx.fillRect(p.x - bw * 0.5, p.y - baseR - 7, bw, 3.2);
           ctx.fillStyle = a.downed ? "#f59e0b" : "#10b981";
-          ctx.fillRect(p.x - bw * 0.5, p.y - r - 6, bw * Math.max(0, Math.min(1, a.health / 100)), 3);
+          ctx.fillRect(p.x - bw * 0.5, p.y - baseR - 7, bw * Math.max(0, Math.min(1, a.health / 100)), 3.2);
         }
 
-        // Scope badge (4x / 8x / 15x)
         const sLbl = scopeShortLabel(a.scope);
-        if (scopeIsOp(a.scope)) {
+        if (scopeIsOp(a.scope) && showSoldiers) {
           ctx.font = "900 9px 'Segoe UI', sans-serif";
           ctx.textAlign = "center";
           ctx.fillStyle = "#4ef2e4";
-          ctx.fillText(sLbl, p.x, p.y + r + 9);
+          ctx.fillText(sLbl, p.x, p.y + baseR + 10);
         }
       }
 
-      // 8. Visible Enemies (ONLY server-revealed inside Fog of War!)
+      // Visible Enemies
       for (const e of v.visibleEnemies || []) {
-        const p = this.worldToScreen(e.pos.x, e.pos.y);
-        const r = Math.max(4.5, Math.min(11, 5.2 * Math.sqrt(this.cam.zoom)));
+        const sp = this._getSmoothEnemyPos(e);
+        const p = this.worldToScreen(sp.x, sp.y);
+        if (p.x < -50 || p.x > w + 50 || p.y < -50 || p.y > h + 50) continue;
+        const r = isOverlayOnly ? Math.max(14, this.liveCam.z * 1.15) : Math.max(5, Math.min(12, 5.2 * Math.sqrt(this.cam.zoom)));
 
-        if (e.recentlyFired) {
-          const flashR = r + 5 + Math.sin(now / 70) * 3;
+        if (isOverlayOnly) {
           ctx.beginPath();
-          ctx.arc(p.x, p.y, flashR, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+          ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+          continue;
+        }
+        if (e.recentlyFired) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r + 5 + Math.sin(now / 70) * 3, 0, Math.PI * 2);
           ctx.strokeStyle = "rgba(250, 204, 21, 0.9)";
           ctx.lineWidth = 1.8;
           ctx.stroke();
         }
-
         ctx.save();
         ctx.translate(p.x, p.y);
         ctx.rotate(Math.PI * 0.25);
@@ -1186,15 +2296,149 @@
         ctx.fillRect(-r * 0.85, -r * 0.85, r * 1.7, r * 1.7);
         ctx.strokeRect(-r * 0.85, -r * 0.85, r * 1.7, r * 1.7);
         ctx.restore();
-
-        const bw = 18;
-        ctx.fillStyle = "rgba(0,0,0,0.72)";
-        ctx.fillRect(p.x - bw * 0.5, p.y - r - 6, bw, 3);
-        ctx.fillStyle = "#ef4444";
-        ctx.fillRect(p.x - bw * 0.5, p.y - r - 6, bw * Math.max(0, Math.min(1, e.health / 100)), 3);
       }
 
-      // 9. Ripples & Team Tactical Pings
+      // Tier 1: RoK Squad Cluster Banners (fade smoothly between 1.15x and 1.35x)
+      if (!isOverlayOnly && this.cam.zoom < 1.36) {
+        const bannerAlpha = this.cam.zoom <= 1.15 ? 1 : (1.36 - this.cam.zoom) / 0.21;
+        const clusters = this._buildTier1Clusters();
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, bannerAlpha));
+        for (const cl of clusters) {
+          const p = this.worldToScreen(cl.cx, cl.cy);
+          const bw = 92;
+          const bh = 32;
+          const bx = p.x - bw * 0.5;
+          const by = p.y - bh - 12;
+
+          if (cl.orderTarget) {
+            const tp = this.worldToScreen(cl.orderTarget.x, cl.orderTarget.y);
+            ctx.save();
+            ctx.setLineDash([6, 6]);
+            ctx.strokeStyle = STANCE_COLORS[cl.orderTarget.stance] || "#fae39c";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(tp.x, tp.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Floating plate (borderless sculpted!)
+          ctx.fillStyle = cl.selected ? "rgba(42, 48, 66, 0.96)" : "rgba(10, 18, 32, 0.92)";
+          ctx.beginPath();
+          ctx.roundRect(bx, by, bw, bh, 8);
+          ctx.fill();
+          ctx.fillStyle = cl.selected ? "#fae39c" : cl.squad.color;
+          ctx.fillRect(bx, by + bh - 3, bw, 3);
+
+          // HP bar inside banner
+          ctx.fillStyle = "rgba(0,0,0,0.6)";
+          ctx.fillRect(bx + 7, by + bh - 8, bw - 14, 3);
+          ctx.fillStyle = "#10b981";
+          ctx.fillRect(bx + 7, by + bh - 8, (bw - 14) * Math.max(0, Math.min(1, cl.hp / 100)), 3);
+
+          ctx.font = "900 11px 'Segoe UI', sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#f8fafc";
+          ctx.fillText(`${cl.inCombat ? "🔥 " : ""}${cl.squad.label} · ${cl.units.length}`, p.x, by + 16);
+
+          this._renderedBanners.push({ sx: p.x, sy: by + bh * 0.5, w: bw, h: bh, squad: cl.squad, unitIds: cl.unitIds, leadId: cl.leadId });
+        }
+        ctx.restore();
+      }
+
+      // Deployment Squad Anchor Handles (drag whole squad keeping formation!)
+      if (!isOverlayOnly && v.phase === "deployment") {
+        for (const sq of this.squads) {
+          const p = this.worldToScreen(sq.centroid.x, sq.centroid.y);
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(Math.PI * 0.25);
+          ctx.fillStyle = sq.selected ? "#fae39c" : sq.color;
+          ctx.globalAlpha = 0.92;
+          ctx.fillRect(-9, -9, 18, 18);
+          ctx.restore();
+          ctx.font = "900 9px 'Segoe UI', sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#0b1220";
+          ctx.fillText("✥", p.x, p.y + 3);
+          this._renderedAnchors.push({ sx: p.x, sy: p.y, squad: sq, unitIds: sq.unitIds, cx: sq.centroid.x, cy: sq.centroid.y });
+        }
+      }
+
+      // Live Formation Line-Drag Ghost Preview
+      if (this.dragMode === "formation" && this.selectedUnitIds.size > 0) {
+        const distPx = Math.hypot(this.dragCur.x - this.dragStart.x, this.dragCur.y - this.dragStart.y);
+        if (distPx > 22) {
+          const positions = this._computeLineFormationPositions(this.dragWorldStart, this.dragWorldCur, this.selectedUnitIds.size, this.deploySpacing);
+          const s1 = this.worldToScreen(this.dragWorldStart.x, this.dragWorldStart.y);
+          const s2 = this.worldToScreen(this.dragWorldCur.x, this.dragWorldCur.y);
+          ctx.save();
+          ctx.strokeStyle = "rgba(78, 242, 228, 0.85)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath(); ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.stroke();
+          ctx.setLineDash([]);
+          for (const gp of positions) {
+            const p = this.worldToScreen(gp.x, gp.y);
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 5.5, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(250, 227, 156, 0.72)";
+            ctx.fill();
+            ctx.strokeStyle = "#0b1220";
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+          }
+          if (positions._facing) {
+            const f = positions._facing;
+            const fm = this.worldToScreen(f.midX, f.midY);
+            const ft = this.worldToScreen(f.midX + f.nx * 18, f.midY + f.ny * 18);
+            ctx.strokeStyle = "#fae39c";
+            ctx.lineWidth = 2.6;
+            ctx.beginPath(); ctx.moveTo(fm.x, fm.y); ctx.lineTo(ft.x, ft.y); ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
+      // Live Anchor Drag Ghost Preview
+      if (this.dragMode === "anchor" && this.anchorDragSquad) {
+        const dx = this.dragWorldCur.x - this.dragWorldStart.x;
+        const dy = this.dragWorldCur.y - this.dragWorldStart.y;
+        ctx.save();
+        for (const p0 of this.anchorDragSquad.startPosMap.values()) {
+          const p = this.worldToScreen(p0.x + dx, p0.y + dy);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 5.5, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(250, 227, 156, 0.65)";
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Live Paint Brush Preview
+      if (this.dragMode === "brush" && this.brushPoints.length > 0) {
+        const preview = this._sampleBrushPositions(this.brushPoints, this.selectedUnitIds.size);
+        ctx.save();
+        ctx.strokeStyle = "rgba(78, 242, 228, 0.75)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        this.brushPoints.forEach((pt, idx) => {
+          const p = this.worldToScreen(pt.x, pt.y);
+          if (idx === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        });
+        ctx.stroke();
+        for (const gp of preview) {
+          const p = this.worldToScreen(gp.x, gp.y);
+          ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = "#fae39c"; ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Ripples & Team Pings
       this.ripples = this.ripples.filter((rp) => now - rp.bornAt < rp.ttl);
       for (const rp of this.ripples) {
         const t = (now - rp.bornAt) / rp.ttl;
@@ -1202,9 +2446,9 @@
         ctx.save();
         ctx.globalAlpha = 1 - t;
         ctx.strokeStyle = rp.color;
-        ctx.lineWidth = 2.2;
+        ctx.lineWidth = 2.4;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 4 + t * (rp.maxR || 28), 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 5 + t * (rp.maxR || 28), 0, Math.PI * 2);
         ctx.stroke();
         if (rp.label) {
           ctx.font = "900 10px 'Segoe UI', sans-serif";
@@ -1235,7 +2479,29 @@
         ctx.restore();
       }
 
-      // 10. Marquee selection box
+      // Hover Bot Tooltip (Tier 2 & 3)
+      if (this.hoverBot && !this.dragMode && (showSoldiers || isOverlayOnly)) {
+        const hb = this.hoverBot;
+        const hp = this._getSmoothUnitPos(hb);
+        const sp = this.worldToScreen(hp.x, hp.y);
+        const tx = Math.min(w - 190, sp.x + 18);
+        const ty = Math.max(70, sp.y - 48);
+        const wp = weaponProfile(hb.weapon).short;
+        const sc = scopeShortLabel(hb.scope);
+        ctx.save();
+        ctx.fillStyle = "rgba(8, 14, 26, 0.92)";
+        ctx.beginPath(); ctx.roundRect(tx, ty, 174, 46, 8); ctx.fill();
+        ctx.font = "900 11px 'Segoe UI', sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#fae39c";
+        ctx.fillText(`${hb.botLabel || hb.name} · ${Math.round(hb.health)} HP`, tx + 9, ty + 16);
+        ctx.font = "700 10px 'Segoe UI', sans-serif";
+        ctx.fillStyle = "#cbd5e1";
+        ctx.fillText(`${wp}${sc ? ` · ${sc}` : ""} · Đúp chuột soi`, tx + 9, ty + 33);
+        ctx.restore();
+      }
+
+      // Marquee selection box
       if (this.dragMode === "box") {
         const x = Math.min(this.dragStart.x, this.dragCur.x);
         const y = Math.min(this.dragStart.y, this.dragCur.y);
@@ -1271,21 +2537,21 @@
         ctx.lineWidth = 1.2;
         ctx.stroke();
       }
-
       for (const a of v.allies || []) {
-        ctx.fillStyle = a.commanderId === this.myId ? "#4ef2e4" : "#3b82f6";
-        ctx.fillRect(a.pos.x * sx - 1.5, mh - a.pos.y * sy - 1.5, 3, 3);
+        const sp = this._getSmoothUnitPos(a);
+        ctx.fillStyle = a.commanderId === this.myId ? this._getSquadColor(baseBotLabel(a)) : "#3b82f6";
+        ctx.fillRect(sp.x * sx - 1.5, mh - sp.y * sy - 1.5, 3, 3);
       }
       for (const e of v.visibleEnemies || []) {
+        const sp = this._getSmoothEnemyPos(e);
         ctx.fillStyle = "#ef4444";
-        ctx.fillRect(e.pos.x * sx - 2, mh - e.pos.y * sy - 2, 4, 4);
+        ctx.fillRect(sp.x * sx - 2, mh - sp.y * sy - 2, 4, 4);
       }
 
-      // Viewport rectangle
       const tl = this.screenToWorld(0, 0);
       const br = this.screenToWorld(this.canvas.clientWidth, this.canvas.clientHeight);
-      ctx.strokeStyle = "#fae39c";
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = this.viewMode === "spectate" ? "#4ef2e4" : "#fae39c";
+      ctx.lineWidth = 1.4;
       ctx.strokeRect(tl.x * sx, mh - tl.y * sy, (br.x - tl.x) * sx, (tl.y - br.y) * sy);
     }
   }

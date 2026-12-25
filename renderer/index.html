@@ -251,6 +251,7 @@
             <button class="mode-bar-btn blue sfx-hover" id="btn-ranked-squad">SẮP XẾP ĐỘI HÌNH</button>
             <button class="mode-bar-btn blue sfx-hover" id="btn-ranked-preset">ÁP DỤNG PRESET</button>
             <button class="mode-bar-btn blue sfx-hover" id="btn-ranked-armory">KHO BOT</button>
+            <button class="btn-danger sfx-hover hidden" id="btn-ranked-leave-party" style="padding:12px 18px;font-size:13px;">RỜI TỔ ĐỘI</button>
           </div>
         </div>
 
@@ -504,9 +505,10 @@
     </section>
 
     <!-- ============================================================
-         SCREEN 8: COMMANDER RTS BATTLEFIELD (Full-Screen Canvas 2D)
+         SCREEN 8: COMMANDER 2.0 (3-Tier Zoom + Embedded Live Spectate)
          ============================================================ -->
     <section class="screen cmd-screen" id="screen-commander-battle">
+      <iframe id="cmd-live-frame" class="cmd-live-frame hidden" allow="autoplay"></iframe>
       <canvas class="cmd-canvas" id="cmd-canvas"></canvas>
 
       <!-- Top Scoreboard & Gas Bar -->
@@ -518,21 +520,46 @@
           <span class="cmd-gas-info" id="cmd-gas-info">Vùng an toàn</span>
         </div>
         <div class="cmd-top-actions">
-          <button class="prep-chip sfx-hover" id="btn-cmd-spectate" title="Xem cận cảnh góc nhìn trực tiếp">Soi Cận Cảnh</button>
+          <span class="cmd-tier-badge" id="cmd-tier-badge">VỆ TINH</span>
+          <button class="prep-chip sfx-hover" id="btn-cmd-spectate" title="Chuyển giữa Bản đồ lớn và Cận cảnh (Phím G)">[G] Cận Cảnh</button>
           <button class="btn-ghost-sm sfx-hover" id="btn-cmd-leave">Rời trận</button>
         </div>
       </div>
 
+      <!-- Left Auto-Squad Dock (Grouped by Bot Type) -->
+      <aside class="cmd-squad-dock" id="cmd-squad-dock"></aside>
+
+      <!-- Field Commander Live Spectate Bar (Tier 3) -->
+      <div class="cmd-spectate-bar hidden" id="cmd-spectate-bar">
+        <button class="cg-btn sfx-hover" id="btn-cmd-spec-prev" title="Bot trước (Q)">‹</button>
+        <div class="cmd-spec-info">
+          <strong id="cmd-spec-bot-name">---</strong>
+          <span id="cmd-spec-bot-meta">HP 100 · Tay không</span>
+        </div>
+        <button class="cg-btn sfx-hover" id="btn-cmd-spec-next" title="Bot sau (E)">›</button>
+        <button class="cmd-stance-btn rally sfx-hover" id="btn-cmd-spec-rally" title="Kéo quân đang chọn đến hỗ trợ bot này (F)">[F] Viện Binh</button>
+        <button class="cmd-stance-btn map sfx-hover" id="btn-cmd-spec-map" title="Quay về Bản đồ lớn (G)">[G] Bản Đồ</button>
+      </div>
+
+      <!-- Soft Zoom Detent Hint -->
+      <div class="cmd-detent-hint hidden" id="cmd-detent-hint"></div>
+
       <!-- Deployment Phase Banner (0..120s) -->
       <div class="cmd-deploy-banner" id="cmd-deploy-banner">
-        <div class="deploy-hint">Kéo chuột trái chọn quân · Click vào vùng sáng để đặt vị trí đội hình</div>
+        <div class="deploy-hint">Trái: Chọn / Kéo tâm cụm · Phải kéo: Vẽ đội hình · Đúp chuột: Soi cận cảnh</div>
         <div class="deploy-presets">
           <button class="preset-chip sfx-hover" data-deploy-preset="arc">Cánh Cung</button>
-          <button class="preset-chip sfx-hover" data-deploy-preset="three_prong">Chia 3 Mũi</button>
+          <button class="preset-chip sfx-hover" data-deploy-preset="three_prong">3 Mũi</button>
           <button class="preset-chip sfx-hover" data-deploy-preset="spearhead">Mũi Tên</button>
           <button class="preset-chip sfx-hover" data-deploy-preset="scatter">Tản Rộng</button>
         </div>
-        <button class="btn-gold sfx-hover" id="btn-cmd-deploy-ready">SẴN SÀNG KHAI CHIẾN (<span id="cmd-ready-count">0/0</span>)</button>
+        <div class="deploy-spacing-group">
+          <button class="cmd-spacing-btn sfx-hover" data-deploy-spacing="tight" title="Xếp sát cánh">Sát</button>
+          <button class="cmd-spacing-btn active sfx-hover" data-deploy-spacing="normal" title="Cự ly chuẩn">Chuẩn</button>
+          <button class="cmd-spacing-btn sfx-hover" data-deploy-spacing="wide" title="Dàn rộng">Rộng</button>
+        </div>
+        <button class="cmd-brush-btn sfx-hover" id="btn-cmd-brush-mode" title="Quét chuột để rải quân (Phím B)">[B] Cọ Rải</button>
+        <button class="btn-gold sfx-hover" id="btn-cmd-deploy-ready">SẴN SÀNG (<span id="cmd-ready-count">0/0</span>)</button>
       </div>
 
       <!-- Tactical Minimap (bottom-left) -->
@@ -545,7 +572,15 @@
       <div class="cmd-bottom-bar">
         <div class="cmd-selected-info">
           <strong id="cmd-selected-count">0 quân đang chọn</strong>
-          <span id="cmd-hint-text">Kéo trái: Chọn quân · Click trái: Hành quân · Chuột phải: Vòng lệnh / Ping</span>
+          <span id="cmd-hint-text">Trái: Chọn · Phải / Kéo phải: Điều quân &amp; Dàn đội hình · Đúp chuột: Cận cảnh · G: Bản đồ</span>
+        </div>
+        <div class="cmd-stance-bar" id="cmd-stance-bar">
+          <button class="cmd-stance-btn sfx-hover" data-cmd-action="attack_move" title="Chế độ Tấn công (A)">[A] Tấn Công</button>
+          <button class="cmd-stance-btn sfx-hover" data-cmd-action="force_march" title="Hành quân gấp (M)">[M] Hành Quân</button>
+          <button class="cmd-stance-btn sfx-hover" data-cmd-action="hold" title="Cố thủ tại chỗ (H)">[H] Cố Thủ</button>
+          <button class="cmd-stance-btn warn sfx-hover" data-cmd-action="retreat" title="Rút lui về vùng an toàn (R)">[R] Rút Lui</button>
+          <button class="cmd-stance-btn sfx-hover" data-cmd-action="free" title="Trả lại quyền AI tự do (X)">[X] Tự Do</button>
+          <button class="cmd-stance-btn accent sfx-hover" data-cmd-action="hotspot" title="Nhảy tới điểm giao tranh (Space)">[Space] Điểm Nóng</button>
         </div>
         <div class="cmd-filter-chips" id="cmd-filter-chips"></div>
         <div class="cmd-groups-bar" id="cmd-groups-bar">
@@ -557,7 +592,7 @@
         </div>
       </div>
 
-      <!-- 4-Way Radial Command Wheel (Right-Click) -->
+      <!-- 4-Way Radial Command Wheel (Alt+Right-Click / V) -->
       <div class="cmd-radial-wheel hidden" id="cmd-radial-wheel">
         <div class="radial-ring"></div>
         <button class="radial-slice top" data-rdir="top"><strong id="rad-top-lbl">Tấn Công</strong><span id="rad-top-sub">Attack-Move</span></button>

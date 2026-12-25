@@ -11,4 +11,13 @@ if [ ! -d "node_modules" ]; then
   npm install
 fi
 
-exec npm start
+EXTRA_FLAGS=()
+SANDBOX_BIN="./node_modules/electron/dist/chrome-sandbox"
+USERNS_RESTRICT="$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)"
+if [ "${ELECTRON_NO_SANDBOX:-0}" = "1" ] || [ "$USERNS_RESTRICT" = "1" ]; then
+  EXTRA_FLAGS+=(--no-sandbox)
+elif [ -e "$SANDBOX_BIN" ] && { [ ! -u "$SANDBOX_BIN" ] || [ "$(stat -c '%u' "$SANDBOX_BIN" 2>/dev/null || echo 1)" != "0" ]; }; then
+  EXTRA_FLAGS+=(--no-sandbox)
+fi
+
+exec ./node_modules/.bin/electron . "${EXTRA_FLAGS[@]}" "$@"

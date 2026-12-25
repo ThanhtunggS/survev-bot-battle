@@ -325,10 +325,34 @@ export class BotLauncher {
         return { ok: launched > 0, launched, errors };
     }
 
-    sendCommanderOrder({ unitIds = [], order = null } = {}) {
+    sendCommanderOrder({ unitIds = [], order = null, unitOrders = null } = {}) {
+        let sent = 0;
+        if (Array.isArray(unitOrders) && unitOrders.length > 0) {
+            for (const uo of unitOrders) {
+                if (!uo || !uo.botUnitId) continue;
+                const entry = this.byUnitId.get(uo.botUnitId);
+                if (!entry || entry.status !== "running" || !entry.child || entry.child.exitCode !== null || !entry.child.stdin || entry.child.stdin.destroyed) {
+                    continue;
+                }
+                const line = `${JSON.stringify({
+                    type: "commander_order",
+                    orderId: uo.orderId,
+                    stance: uo.stance,
+                    x: uo.x,
+                    y: uo.y,
+                    radius: uo.radius,
+                })}\n`;
+                try {
+                    entry.child.stdin.write(line);
+                    sent++;
+                } catch {
+                    // ignore broken pipe
+                }
+            }
+            return { sent };
+        }
         if (!order || typeof order !== "object") return { sent: 0 };
         const line = `${JSON.stringify({ type: "commander_order", ...order })}\n`;
-        let sent = 0;
         const targets = unitIds === "all"
             ? [...this.active.values()]
             : (Array.isArray(unitIds) ? unitIds.map((uid) => this.byUnitId.get(uid)).filter(Boolean) : []);

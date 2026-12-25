@@ -2000,3 +2000,702 @@ html, body {
   background: rgba(200, 155, 60, 0.3);
   box-shadow: 0 0 18px rgba(250, 227, 156, 0.38);
 }
+
+/* ============================================================
+   SCULPTED BORDERLESS AAA GAME CONTROLS (Zero AI-style borders)
+   Replaces thin colored button/chip/card borders with layered
+   metallic & smoked-glass surfaces, top specular highlights,
+   forged bottom bevels, and ambient elevation shadows.
+   ============================================================ */
+
+/* Home Top Utility & Profile */
+.profile-crest {
+  border: none !important;
+  background: linear-gradient(90deg, rgba(16, 26, 44, 0.88), rgba(11, 18, 32, 0.62)) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -2px 0 rgba(0, 0, 0, 0.45) !important;
+}
+.profile-crest:hover {
+  background: linear-gradient(90deg, rgba(26, 40, 64, 0.94), rgba(16, 26, 44, 0.78)) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(250, 227, 156, 0.32), inset 0 -2px 0 rgba(0, 0, 0, 0.5) !important;
+}
+
+.signal-pill {
+  border: none !important;
+  background: rgba(34, 16, 22, 0.76) !important;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 -2px 0 rgba(0, 0, 0, 0.42) !important;
+}
+.signal-pill.online {
+  background: rgba(10, 34, 32, 0.82) !important;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(110, 231, 183, 0.22), inset 0 -2px 0 rgba(0, 0, 0, 0.42) !important;
+}
+
+.icon-btn {
+  border: none !important;
+  background: rgba(18, 28, 46, 0.76) !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -2px 0 rgba(0, 0, 0, 0.4) !important;
+}
+.icon-btn:hover {
+  background: rgba(34, 50, 76, 0.92) !important;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(250, 227, 156, 0.34), inset 0 -2px 0 rgba(0, 0, 0, 0.45) !important;
+}
+
+.dock-btn {
+  border: none !important;
+  background: rgba(14, 22, 38, 0.38) !important;
+}
+.dock-btn:hover {
+  background: rgba(255, 255, 255, 0.10) !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -2px 0 var(--gold-bright) !important;
+}
+
+/* Home Hero Buttons */
+.hex-ring {
+  border: none !important;
+  background: linear-gradient(145deg, #245072, #0f253b) !important;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.58), inset 0 2px 0 rgba(255, 255, 255, 0.22), inset 0 -4px 0 rgba(0, 0, 0, 0.55) !important;
+}
+.hex-action-btn:hover .hex-ring {
+  background: linear-gradient(145deg, #2e6791, #143350) !important;
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.68), 0 0 28px rgba(250, 227, 156, 0.28), inset 0 2px 0 rgba(255, 245, 200, 0.42), inset 0 -4px 0 rgba(0, 0, 0, 0.55) !important;
+}
+
+.diamond-battle-btn {
+  border: none !important;
+  background: linear-gradient(145deg, #f5d882 0%, #c89632 45%, #7c5416 100%) !important;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72), 0 0 38px rgba(250, 227, 156, 0.34), inset 0 2px 0 rgba(255, 252, 230, 0.78), inset 0 -5px 0 rgba(62, 38, 6, 0.65) !important;
+  animation: none !important;
+}
+.diamond-battle-btn:hover {
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.8), 0 0 52px rgba(250, 227, 156, 0.55), inset 0 2px 0 rgba(255, 252, 230, 0.92), inset 0 -5px 0 rgba(62, 38, 6, 0.65) !important;
+}
+.diamond-battle-btn .diamond-title {
+  color: #161005 !important;
+  text-shadow: 0 1px 0 rgba(255, 250, 220, 0.65) !important;
+}
+.diamond-battle-btn .diamond-crown {
+  filter: drop-shadow(0 2px 6px rgba(40, 24, 4, 0.55)) !important;
+}
+
+/* Primary & Secondary Action Buttons */
+.game-back-btn,
+.prep-chip,
+.room-code-plate,
+.btn-ghost,
+.btn-ghost-sm,
+.chat-send-btn,
+.modal-close-btn,
+.btn-squad-pick,
+.step-btn,
+.preset-chip,
+.cmd-filter-btn,
+.cg-btn,
+.prof-id-chip {
+  border: none !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.11), inset 0 -2px 0 rgba(0, 0, 0, 0.38) !important;
+}
+
+.game-back-btn {
+  background: linear-gradient(180deg, rgba(30, 44, 68, 0.92), rgba(16, 26, 44, 0.95)) !important;
+}
+.game-back-btn:hover {
+  background: linear-gradient(180deg, rgba(44, 64, 96, 0.95), rgba(22, 36, 60, 0.98)) !important;
+}
+
+.prep-chip {
+  background: rgba(24, 36, 56, 0.86) !important;
+  color: var(--gold-bright) !important;
+}
+.prep-chip:hover {
+  background: rgba(40, 56, 84, 0.95) !important;
+}
+
+.preset-chip {
+  background: rgba(16, 42, 54, 0.88) !important;
+  color: var(--cyan-bright) !important;
+}
+.preset-chip:hover {
+  background: rgba(22, 62, 78, 0.96) !important;
+}
+
+.room-code-plate {
+  background: rgba(14, 22, 38, 0.9) !important;
+}
+
+.btn-squad-pick {
+  margin-top: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(56, 44, 20, 0.92), rgba(34, 26, 12, 0.94));
+  color: var(--gold-bright);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.14s ease;
+}
+.btn-squad-pick:hover {
+  background: linear-gradient(180deg, rgba(84, 66, 28, 0.96), rgba(50, 38, 16, 0.98));
+  transform: translateY(-1px);
+}
+
+.btn-gold,
+.mode-bar-btn.gold,
+.start-game-btn.gold {
+  border: none !important;
+  background: linear-gradient(180deg, #fae29b 0%, #c89632 68%, #9a6c1c 100%) !important;
+  color: #141008 !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 22px rgba(250, 227, 156, 0.24), inset 0 1px 0 rgba(255, 250, 228, 0.82), inset 0 -3px 0 rgba(74, 48, 8, 0.55) !important;
+}
+.btn-gold:hover,
+.mode-bar-btn.gold:hover,
+.start-game-btn.gold:hover {
+  filter: brightness(1.07);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6), 0 0 28px rgba(250, 227, 156, 0.36), inset 0 1px 0 rgba(255, 252, 236, 0.9), inset 0 -3px 0 rgba(74, 48, 8, 0.55) !important;
+}
+
+.btn-cyan,
+.start-game-btn {
+  border: none !important;
+  background: linear-gradient(180deg, #3be0d2 0%, #0e9e96 68%, #096f73 100%) !important;
+  color: #04181c !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(210, 255, 250, 0.65), inset 0 -3px 0 rgba(4, 46, 52, 0.6) !important;
+}
+
+.mode-bar-btn.blue {
+  border: none !important;
+  background: linear-gradient(180deg, #256884 0%, #133c54 100%) !important;
+  color: #e6f7fc !important;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(168, 232, 248, 0.28), inset 0 -3px 0 rgba(6, 22, 34, 0.62) !important;
+}
+
+.btn-danger {
+  border: none !important;
+  background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%) !important;
+  color: #fef2f2 !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 200, 200, 0.28), inset 0 -2px 0 rgba(69, 10, 10, 0.65) !important;
+}
+.btn-danger:hover { filter: brightness(1.1); }
+
+.btn-ghost,
+.btn-ghost-sm,
+.chat-send-btn,
+.modal-close-btn {
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+.btn-ghost:hover,
+.btn-ghost-sm:hover,
+.chat-send-btn:hover,
+.modal-close-btn:hover {
+  background: rgba(255, 255, 255, 0.16) !important;
+}
+
+.step-btn {
+  background: rgba(34, 44, 62, 0.92) !important;
+  color: var(--gold-bright) !important;
+}
+.step-btn:hover { background: rgba(54, 68, 92, 0.98) !important; }
+.step-btn.max-btn {
+  background: rgba(14, 58, 68, 0.92) !important;
+  color: var(--cyan-bright) !important;
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+/* Tabs, Pickers, Tiles & Filter Chips (Zero Borders) */
+.s-tab,
+.p-tab,
+.f-tab,
+.f-pick-btn,
+.preset-btn,
+.rule-btn,
+.perf-chip,
+.move-tile {
+  border: none !important;
+  background: rgba(14, 22, 38, 0.72) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease !important;
+}
+.s-tab:hover,
+.p-tab:hover,
+.f-tab:hover,
+.f-pick-btn:hover,
+.preset-btn:hover,
+.rule-btn:hover,
+.perf-chip:hover,
+.move-tile:hover {
+  background: rgba(28, 42, 66, 0.88) !important;
+}
+
+.s-tab.active,
+.p-tab.active,
+.f-tab.active,
+.perf-chip.active {
+  background: rgba(42, 38, 28, 0.92) !important;
+  color: var(--gold-bright) !important;
+  box-shadow: inset 0 -3px 0 var(--gold-bright), 0 6px 18px rgba(0, 0, 0, 0.36) !important;
+}
+
+.move-tile.active {
+  background: rgba(14, 46, 56, 0.92) !important;
+  box-shadow: inset 0 -3px 0 var(--cyan-bright), 0 6px 18px rgba(0, 0, 0, 0.36) !important;
+}
+
+.f-pick-btn.active,
+.preset-btn.active,
+.rule-btn.active {
+  background: linear-gradient(180deg, #fae29b, #c89632) !important;
+  color: #141008 !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 252, 228, 0.75), inset 0 -2px 0 rgba(74, 48, 8, 0.5) !important;
+}
+
+/* Cards & Clickable Thumbnails (Borderless Depth) */
+.mode-card,
+.mode-card.featured,
+.bot-hero-card,
+.map-thumb,
+.rail-room-item,
+.party-slot.empty {
+  border: none !important;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+}
+.mode-card.featured {
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.68), 0 0 36px rgba(200, 155, 60, 0.16), inset 0 2px 0 rgba(250, 227, 156, 0.48) !important;
+}
+.mode-card:hover {
+  box-shadow: 0 28px 66px rgba(0, 0, 0, 0.78), inset 0 -3px 0 var(--m-accent, var(--gold-bright)), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+}
+
+.bot-hero-card {
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), inset 0 3px 0 var(--b-color, #c89b3c) !important;
+}
+.bot-hero-card:hover {
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.62), inset 0 3px 0 var(--gold-bright), inset 0 0 28px rgba(250, 227, 156, 0.08) !important;
+}
+
+.map-thumb {
+  filter: brightness(0.76);
+  transition: transform 0.14s ease, filter 0.14s ease, box-shadow 0.14s ease;
+}
+.map-thumb.active {
+  filter: brightness(1.06);
+  box-shadow: inset 0 -3px 0 var(--gold-bright), 0 8px 20px rgba(0, 0, 0, 0.58) !important;
+}
+
+.party-slot.empty {
+  background: rgba(12, 20, 36, 0.54) !important;
+}
+.party-slot.empty:hover {
+  background: rgba(24, 38, 62, 0.72) !important;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(250, 227, 156, 0.28) !important;
+}
+.slot-plus {
+  border: none !important;
+  background: rgba(200, 155, 60, 0.18) !important;
+  box-shadow: inset 0 1px 0 rgba(250, 227, 156, 0.25) !important;
+}
+
+/* Commander RTS HUD & Radial Wheel */
+.cmd-filter-btn {
+  background: rgba(18, 28, 46, 0.88) !important;
+}
+.cmd-filter-btn:hover {
+  background: rgba(34, 48, 74, 0.96) !important;
+  color: var(--gold-bright) !important;
+}
+.cmd-filter-btn.scope {
+  background: rgba(12, 52, 62, 0.92) !important;
+  color: var(--cyan-bright) !important;
+}
+
+.cg-btn {
+  background: rgba(18, 28, 46, 0.88) !important;
+}
+.cg-btn.has-units {
+  background: linear-gradient(180deg, rgba(84, 64, 24, 0.95), rgba(48, 36, 14, 0.96)) !important;
+  color: var(--gold-bright) !important;
+  box-shadow: inset 0 -2px 0 var(--gold-bright), 0 4px 12px rgba(0, 0, 0, 0.42) !important;
+}
+
+.radial-slice {
+  border: none !important;
+  background: rgba(12, 20, 36, 0.94) !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -2px 0 rgba(0, 0, 0, 0.45) !important;
+}
+.radial-slice:hover,
+.radial-slice.active {
+  background: linear-gradient(180deg, #fae29b, #c89632) !important;
+  color: #141008 !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.78), 0 0 22px rgba(250, 227, 156, 0.4) !important;
+}
+.radial-slice:hover span,
+.radial-slice.active span {
+  color: #2c2008 !important;
+}
+
+.radial-ring {
+  border: none !important;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(250, 227, 156, 0.28) !important;
+}
+.radial-center {
+  border: none !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+}
+
+/* Badges & Pills (clean solid tints, no colored borders) */
+.cmd-ready-badge,
+.cmd-ready-badge.auto,
+.mode-card-badge,
+.mode-card-badge.cyan,
+.quota-pill,
+.quota-pill.cyan,
+.q-chip,
+.cmd-faction-chip,
+.cmd-center-clock,
+.cmd-deploy-banner,
+.cmd-minimap-wrap {
+  border: none !important;
+}
+.cmd-faction-chip {
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5), inset 4px 0 0 var(--f-color, #ef4444) !important;
+}
+.cmd-center-clock {
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+}
+.cmd-deploy-banner {
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.7), inset 0 -2px 0 rgba(250, 227, 156, 0.65) !important;
+}
+.cmd-minimap-wrap {
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+}
+.quota-pill {
+  background: rgba(14, 22, 38, 0.86) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+.quota-pill.cyan {
+  background: rgba(10, 44, 52, 0.88) !important;
+}
+
+/* ============================================================
+   COMMANDER 2.0: 3-TIER ZOOM, LIVE SPECTATE & SQUAD DOCK
+   (Borderless Sculpted AAA Game Styling)
+   ============================================================ */
+.cmd-live-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  pointer-events: none;
+  background: #08121e;
+}
+.cmd-live-frame.live-visible {
+  opacity: 1;
+}
+.cmd-canvas {
+  z-index: 1;
+}
+
+.cmd-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #fae39c;
+  background: linear-gradient(180deg, rgba(24, 34, 52, 0.92), rgba(10, 16, 28, 0.94));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.cmd-tier-badge.t2 {
+  color: #4ef2e4;
+}
+.cmd-tier-badge.t3 {
+  color: #fca5a5;
+  background: linear-gradient(180deg, rgba(96, 24, 30, 0.92), rgba(46, 12, 16, 0.94));
+}
+
+/* Left Auto-Squad Dock */
+.cmd-squad-dock {
+  position: absolute;
+  top: 72px;
+  left: 14px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 198px;
+  max-height: calc(100vh - 340px);
+  overflow-y: auto;
+  padding-right: 2px;
+  pointer-events: auto;
+}
+.cmd-squad-dock::-webkit-scrollbar { width: 4px; }
+.cmd-squad-dock::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 4px; }
+
+.cmd-squad-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 10px;
+  border: none;
+  background: linear-gradient(160deg, rgba(16, 26, 44, 0.90), rgba(8, 14, 24, 0.94));
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.55),
+    inset 4px 0 0 var(--sq-color, #0ac8b9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.12s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+.cmd-squad-card:hover {
+  transform: translateX(2px);
+  background: linear-gradient(160deg, rgba(24, 38, 62, 0.94), rgba(11, 20, 34, 0.96));
+}
+.cmd-squad-card.selected {
+  background: linear-gradient(160deg, rgba(38, 48, 68, 0.96), rgba(16, 24, 38, 0.96));
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.65),
+    inset 4px 0 0 #fae39c,
+    inset 0 -2px 0 rgba(250, 227, 156, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.cmd-squad-card.dead {
+  opacity: 0.42;
+}
+.cmd-sq-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cmd-sq-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.cmd-sq-key {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 900;
+  color: #0b1220;
+  background: var(--sq-color, #0ac8b9);
+  flex-shrink: 0;
+}
+.cmd-sq-name {
+  font-size: 12px;
+  font-weight: 900;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmd-sq-eye {
+  border: none;
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 11px;
+  cursor: pointer;
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.cmd-sq-eye:hover {
+  background: rgba(78, 242, 228, 0.24);
+  color: #4ef2e4;
+}
+.cmd-sq-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 800;
+  color: #cbd5e1;
+}
+.cmd-sq-status.combat { color: #fca5a5; }
+.cmd-sq-status.march { color: #4ef2e4; }
+.cmd-sq-status.hold { color: #d8b4fe; }
+.cmd-sq-hp-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.52);
+  overflow: hidden;
+}
+.cmd-sq-hp-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #4ef2e4);
+  transition: width 0.2s ease;
+}
+
+/* Field Commander Live Spectate Bar */
+.cmd-spectate-bar {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(16, 24, 40, 0.92), rgba(8, 13, 24, 0.95));
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -2px 0 rgba(239, 68, 68, 0.65);
+}
+.cmd-spec-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 150px;
+  max-width: 240px;
+  text-align: center;
+}
+.cmd-spec-info strong {
+  font-size: 13px;
+  color: #fae39c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmd-spec-info span {
+  font-size: 10px;
+  font-weight: 800;
+  color: #cbd5e1;
+}
+
+/* Zoom Detent Toast */
+.cmd-detent-hint {
+  position: absolute;
+  bottom: 92px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 18;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #4ef2e4;
+  background: linear-gradient(180deg, rgba(10, 32, 46, 0.94), rgba(6, 16, 26, 0.96));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(78, 242, 228, 0.35);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Deployment Spacing & Brush Controls */
+.deploy-spacing-group {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.35);
+}
+.cmd-spacing-btn,
+.cmd-brush-btn {
+  border: none;
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #cbd5e1;
+  background: linear-gradient(180deg, rgba(30, 42, 64, 0.85), rgba(16, 24, 38, 0.92));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  cursor: pointer;
+}
+.cmd-spacing-btn:hover,
+.cmd-brush-btn:hover {
+  color: #fff;
+  background: linear-gradient(180deg, rgba(44, 62, 92, 0.92), rgba(22, 34, 54, 0.96));
+}
+.cmd-spacing-btn.active {
+  color: #0b1220;
+  background: linear-gradient(180deg, #fae39c, #c89b3c);
+  box-shadow: 0 4px 12px rgba(200, 155, 60, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.cmd-brush-btn.active {
+  color: #06211f;
+  background: linear-gradient(180deg, #4ef2e4, #0ac8b9);
+  box-shadow: 0 4px 14px rgba(10, 200, 185, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+/* Bottom Stance Quick Bar */
+.cmd-stance-bar {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.cmd-stance-btn {
+  border: none;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #e2e8f0;
+  background: linear-gradient(180deg, rgba(28, 40, 62, 0.92), rgba(14, 22, 36, 0.96));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -2px 0 rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cmd-stance-btn:hover {
+  background: linear-gradient(180deg, rgba(44, 62, 94, 0.96), rgba(20, 32, 52, 0.98));
+}
+.cmd-stance-btn.active {
+  color: #0b1220;
+  background: linear-gradient(180deg, #fae39c, #c89b3c);
+}
+.cmd-stance-btn.warn {
+  color: #fde68a;
+  background: linear-gradient(180deg, rgba(96, 56, 16, 0.92), rgba(48, 28, 8, 0.96));
+}
+.cmd-stance-btn.accent,
+.cmd-stance-btn.rally {
+  color: #4ef2e4;
+  background: linear-gradient(180deg, rgba(12, 62, 72, 0.92), rgba(8, 32, 40, 0.96));
+}
+.cmd-stance-btn.map {
+  color: #fae39c;
+  background: linear-gradient(180deg, rgba(72, 56, 22, 0.94), rgba(38, 28, 12, 0.96));
+}
+
+.cmd-deploy-banner {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: calc(100vw - 460px);
+  gap: 8px 12px;
+  padding: 8px 14px;
+}
+.cmd-bottom-bar {
+  border: none !important;
+  background: linear-gradient(180deg, rgba(12, 20, 34, 0.92), rgba(6, 11, 20, 0.96)) !important;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+.cmd-filter-chips {
+  display: none;
+}
+.cmd-selected-info {
+  min-width: 170px;
+  max-width: 260px;
+}
+.cmd-selected-info span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

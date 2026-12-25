@@ -317,10 +317,19 @@ function sendWs(payload) {
 
 function connectPresenceSocket() {
   if (!state.serverOnline) return;
-  if (state.presenceWs && (state.presenceWs.readyState === WebSocket.OPEN || state.presenceWs.readyState === WebSocket.CONNECTING)) {
-    return;
+  const targetUrl = wsUrlFromApi(state.settings.serverUrl);
+  if (state.presenceWs) {
+    if (
+      state.presenceWsUrl === targetUrl
+      && (state.presenceWs.readyState === WebSocket.OPEN || state.presenceWs.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+    try { state.presenceWs.close(); } catch { /* ignore */ }
+    state.presenceWs = null;
   }
-  const ws = new WebSocket(wsUrlFromApi(state.settings.serverUrl));
+  state.presenceWsUrl = targetUrl;
+  const ws = new WebSocket(targetUrl);
   state.presenceWs = ws;
 
   ws.addEventListener("open", () => {
@@ -359,13 +368,37 @@ function connectPresenceSocket() {
           toast(`Đã kết bạn với ${msg.friend.name}!`, "ok");
         }
         break;
-      case "party_invite":
-        showInviteBanner("Lời mời tổ đội Đấu Hạng", `Từ ${msg.from?.name || "Chỉ huy"}`, { kind: "party", partyId: msg.partyId, from: msg.from });
+      case "party_invite": {
+        const modeLbl = msg.queueMode === "casual_normal"
+          ? "Normal Battle"
+          : msg.queueMode === "casual_commander"
+            ? "Đấu Thường Commander"
+            : "Đấu Hạng Commander";
+        showInviteBanner("Lời mời tổ đội", `Từ ${msg.from?.name || "Chỉ huy"} · ${modeLbl}`, {
+          kind: "party",
+          partyId: msg.partyId,
+          queueMode: msg.queueMode || "ranked_commander",
+          from: msg.from,
+        });
         break;
+      }
       case "party_state":
         state.party = msg.party;
+        if (msg.party?.queueMode) state.queueMode = msg.party.queueMode;
         syncQueueTimer();
         if (state.screen === "ranked") renderRankedScreen();
+        break;
+      case "party_left":
+        if (!msg.partyId || !state.party || state.party.id === msg.partyId) {
+          state.party = null;
+          syncQueueTimer();
+          if (state.screen === "ranked") renderRankedScreen();
+        }
+        break;
+      case "room_left":
+        if (!msg.roomCode || !state.room || state.room.code === msg.roomCode) {
+          state.room = null;
+        }
         break;
       case "match_found":
         sfx.play("start");
@@ -373,10 +406,16 @@ function connectPresenceSocket() {
         if (msg.battleMode === "commander" || msg.room?.battleMode === "commander") {
           toast("Đã tìm thấy đối thủ Commander! Đang vào pha dàn trận 2 phút...", "ok");
           navigateTo("commander-battle");
+          const palette = {};
+          for (const b of state.bots) {
+            palette[botDisplayName(b)] = b.color || "#0ac8b9";
+            if (b.name) palette[b.name] = b.color || "#0ac8b9";
+          }
           window.CommanderMap?.openMatch({
             room: state.room,
             myId: state.settings.commanderId,
             gameId: msg.room?.match?.gameId || "",
+            botsPalette: palette,
           });
         } else {
           toast("Đã tìm thấy đối thủ! Đang vào trận 60 vs 60...", "ok");
@@ -390,8 +429,9 @@ function connectPresenceSocket() {
         if (state.screen === "room" && msg.room.mapName !== prevMap) setBackdrop(msg.room.mapName);
         if (state.screen === "commander-battle" && window.CommanderMap) {
           window.CommanderMap.room = state.room;
+        } else {
+          renderRoom();
         }
-        renderRoom();
         break;
       }
       case "chat":
@@ -402,10 +442,16 @@ function connectPresenceSocket() {
         const isCmd = msg.battleMode === "commander" || state.room?.battleMode === "commander";
         if (isCmd && state.room) {
           navigateTo("commander-battle");
+          const palette = {};
+          for (const b of state.bots) {
+            palette[botDisplayName(b)] = b.color || "#0ac8b9";
+            if (b.name) palette[b.name] = b.color || "#0ac8b9";
+          }
           window.CommanderMap?.openMatch({
             room: state.room,
             myId: state.settings.commanderId,
             gameId: msg.gameId || "",
+            botsPalette: palette,
           });
         }
         appendChatLine(`Khai chiến! Đang phóng ${msg.tokens.length} bot cục bộ...`, true);
@@ -497,7 +543,12 @@ function connectPresenceSocket() {
   });
 
   ws.addEventListener("close", () => {
-    if (state.presenceWs === ws) state.presenceWs = null;
+    if (state.presenceWs === ws) {
+      state.presenceWs = null;
+      state.party = null;
+      syncQueueTimer();
+      if (state.screen === "ranked") renderRankedScreen();
+    }
   });
 }
 
@@ -538,11 +589,20 @@ async function checkServerHealth() {
 /* ============================================================
    RANKED / CASUAL 60v60 PARTY & MATCHMAKING SCREEN
    ============================================================ */
-function openMatchmakingMode(qMode) {
-  state.queueMode = qMode;
-  if (state.party && state.party.status === "forming" && state.party.leaderId === state.settings.commanderId) {
-    sendWs({ type: "party_set_mode", queueMode: qMode });
+function leaveCurrentParty() {
+  if (state.party?.status === "searching") {
+    sendWs({ type: "queue_cancel" });
   }
+  sendWs({ type: "party_leave" });
+  state.party = null;
+  syncQueueTimer();
+}
+
+function openMatchmakingMode(qMode) {
+  if (state.party && state.party.queueMode && state.party.queueMode !== qMode) {
+    leaveCurrentParty();
+  }
+  state.queueMode = qMode;
   navigateTo("ranked");
 }
 
@@ -573,9 +633,19 @@ function ensurePartyConnection() {
       avatar: state.settings.avatar,
       frame: state.settings.avatarFrame,
       queueMode: state.queueMode,
+      forceNew: true,
     });
-  } else if (state.party.status === "forming" && state.party.leaderId === state.settings.commanderId && state.party.queueMode !== state.queueMode) {
-    sendWs({ type: "party_set_mode", queueMode: state.queueMode });
+  } else if (state.party.status === "forming" && state.party.queueMode !== state.queueMode) {
+    leaveCurrentParty();
+    sendWs({
+      type: "party_create",
+      commanderId: state.settings.commanderId,
+      commanderName: state.settings.commanderName,
+      avatar: state.settings.avatar,
+      frame: state.settings.avatarFrame,
+      queueMode: state.queueMode,
+      forceNew: true,
+    });
   }
 }
 
@@ -608,6 +678,7 @@ function renderRankedScreen() {
   const quota = Math.floor(RANKED_TEAM_BOTS / Math.max(1, members.length));
   $("ranked-quota-val").textContent = `${quota} BOT`;
   $("ranked-party-count").textContent = `${members.length} / 5`;
+  $("btn-ranked-leave-party")?.classList.toggle("hidden", members.length <= 1);
 
   const grid = $("party-slots-grid");
   const cells = [];
@@ -744,6 +815,7 @@ async function createCustomRoom() {
     toast("Chưa kết nối Server!", "err");
     return openSettingsTab("server");
   }
+  leaveCurrentParty();
   const title = $("create-title").value.trim() || `Phòng của ${state.settings.commanderName}`;
   const maxBotsPerFaction = Number($("create-max-bots").value || 20);
   try {
@@ -791,6 +863,7 @@ async function joinRoomByCode(code) {
     toast("Chưa kết nối Server!", "err");
     return openSettingsTab("server");
   }
+  leaveCurrentParty();
   try {
     const res = await fetch(`${state.settings.serverUrl}/api/botbattle/rooms/join`, {
       method: "POST",
@@ -895,7 +968,7 @@ function renderRoom() {
               </div>
             </div>
             ${botsHtml}
-            ${isMe && r.status === "lobby" ? `<button class="btn-ghost-sm sfx-hover" style="margin-top:8px;width:100%;border-color:rgba(200,155,60,0.5);color:#fae39c;" data-open-picker="1">+ Chọn Đội Hình Bot</button>` : ""}
+            ${isMe && r.status === "lobby" ? `<button class="btn-squad-pick sfx-hover" data-open-picker="1">+ Chọn Đội Hình Bot</button>` : ""}
           </div>`;
       }).join("")
       : `<div class="muted" style="font-size:12px;text-align:center;margin-top:26px;">Chưa có chỉ huy</div>`;
@@ -1550,8 +1623,17 @@ function bindEvents() {
     await addBotFromPath(await api.pickBotFolder());
   });
 
-  // Ranked / Casual Matchmaking screen
-  $("btn-ranked-back").addEventListener("click", () => navigateTo(state.queueMode === "ranked_commander" ? "home" : "casual-modes"));
+  // Ranked / Casual Matchmaking screen — leaving explicitly exits the party!
+  $("btn-ranked-back").addEventListener("click", () => {
+    const dest = state.queueMode === "ranked_commander" ? "home" : "casual-modes";
+    leaveCurrentParty();
+    navigateTo(dest);
+  });
+  $("btn-ranked-leave-party").addEventListener("click", () => {
+    leaveCurrentParty();
+    ensurePartyConnection();
+    toast("Đã rời tổ đội cũ và tạo tổ đội mới.", "");
+  });
   $("btn-ranked-bot-settings").addEventListener("click", () => openBotStudioFrom("ranked"));
   $("btn-ranked-armory").addEventListener("click", () => openArmoryFrom("ranked"));
   $("btn-ranked-squad").addEventListener("click", () => openBotPicker("ranked"));
@@ -1589,6 +1671,7 @@ function bindEvents() {
     state.pendingInvite = null;
     if (!inv) return;
     if (inv.kind === "party") {
+      if (inv.queueMode) state.queueMode = inv.queueMode;
       sendWs({
         type: "party_accept",
         partyId: inv.partyId,
@@ -1672,13 +1755,21 @@ function bindEvents() {
   $("btn-open-spectate").addEventListener("click", async () => {
     if (!state.room) return;
     try {
-      const r = await fetch(`${state.settings.serverUrl}/api/botbattle/rooms/${state.room.code}/spectate`, { method: "POST" });
+      const r = await fetch(`${state.settings.serverUrl}/api/botbattle/rooms/${state.room.code}/spectate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ commanderId: state.settings.commanderId, playerId: 0 }),
+      });
       const data = await r.json();
       if (data.ok && data.joinToken && data.urls?.length) {
-        await api.openSpectate({ joinToken: data.joinToken, wsUrl: data.urls[0], spectateBaseUrl: state.settings.spectateBaseUrl });
-      } else await api.openSpectate({ spectateBaseUrl: state.settings.spectateBaseUrl });
+        await api.openSpectate({
+          joinToken: data.joinToken,
+          wsUrl: data.urls[0],
+          spectateBaseUrl: state.settings.serverUrl || state.settings.spectateBaseUrl,
+        });
+      } else await api.openSpectate({ spectateBaseUrl: state.settings.serverUrl || state.settings.spectateBaseUrl });
     } catch {
-      await api.openSpectate({ spectateBaseUrl: state.settings.spectateBaseUrl });
+      await api.openSpectate({ spectateBaseUrl: state.settings.serverUrl || state.settings.spectateBaseUrl });
     }
   });
   $("btn-stop-local-bots").addEventListener("click", async () => { await api.stopAllBots(); toast("Đã dừng bot cục bộ.", ""); });
@@ -1693,25 +1784,28 @@ function bindEvents() {
   });
 
   // Commander RTS Battlefield actions
-  $("btn-cmd-spectate").addEventListener("click", async () => {
-    if (!state.room) return;
-    try {
-      const r = await fetch(`${state.settings.serverUrl}/api/botbattle/rooms/${state.room.code}/spectate`, { method: "POST" });
-      const data = await r.json();
-      if (data.ok && data.joinToken && data.urls?.length) {
-        await api.openSpectate({ joinToken: data.joinToken, wsUrl: data.urls[0], spectateBaseUrl: state.settings.spectateBaseUrl });
-      } else await api.openSpectate({ spectateBaseUrl: state.settings.spectateBaseUrl });
-    } catch {
-      await api.openSpectate({ spectateBaseUrl: state.settings.spectateBaseUrl });
-    }
+  $("btn-cmd-spectate").addEventListener("click", () => {
+    window.CommanderMap?.toggleSpectateMode();
   });
   const exitCommanderMatch = () => {
     const wasMatchmade = state.room?.matchType === "ranked" || state.room?.matchType === "casual";
-    if (state.room) sendWs({ type: wasMatchmade ? "return_to_lobby" : "leave_room" });
+    const stillPlaying = state.room?.status === "in_match" || state.room?.status === "starting";
+    if (state.room) {
+      if (stillPlaying) {
+        sendWs({ type: "leave_room" });
+        if (wasMatchmade) leaveCurrentParty();
+      } else {
+        sendWs({ type: wasMatchmade ? "return_to_lobby" : "leave_room" });
+      }
+    }
     api.stopAllBots();
     window.CommanderMap?.close();
     state.room = null;
-    navigateTo(wasMatchmade ? "ranked" : "home");
+    if (wasMatchmade) {
+      navigateTo(stillPlaying ? (state.queueMode === "ranked_commander" ? "home" : "casual-modes") : "ranked");
+    } else {
+      navigateTo("home");
+    }
   };
   $("btn-cmd-leave").addEventListener("click", exitCommanderMatch);
   $("btn-cmd-victory-exit").addEventListener("click", exitCommanderMatch);
@@ -1964,13 +2058,41 @@ function bindEvents() {
         toast("KHAI CHIẾN! Sương mù chiến tranh đã kích hoạt.", "ok");
       }
     },
-    onIssueOrder: async ({ unitIds, order }) => {
+    onIssueOrder: async ({ unitIds, order, unitOrders }) => {
       sfx.play("click");
       // 1. Instant local delivery (<1ms stdin NDJSON to running bots)
-      await api.sendCommanderOrder({ unitIds, order });
-      // 2. Server sync so teammates see the movement arrows
-      sendWs({ type: "commander_order", botUnitIds: unitIds, order });
+      await api.sendCommanderOrder({ unitIds, order, unitOrders });
+      // 2. Server sync so teammates see movement arrows & individual formation targets
+      sendWs({ type: "commander_order", botUnitIds: unitIds, order, unitOrders });
     },
+    onRequestSpectate: async (playerId = 0) => {
+      if (!state.room) return { ok: false, error: "no_room" };
+      try {
+        const base = String(state.settings.serverUrl || "http://127.0.0.1:8000").replace(/\/+$/, "");
+        const r = await fetch(`${base}/api/botbattle/rooms/${state.room.code}/spectate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            commanderId: state.settings.commanderId,
+            playerId: Number(playerId || 0),
+          }),
+        });
+        const data = await r.json();
+        if (!data?.ok || !data?.joinToken || !data?.urls?.length) {
+          return { ok: false, error: data?.error || "spectate_failed" };
+        }
+        return {
+          ok: true,
+          joinToken: data.joinToken,
+          wsUrl: data.urls[0],
+          playerId: data.playerId || playerId,
+          embedBaseUrl: base,
+        };
+      } catch (err) {
+        return { ok: false, error: err?.message || "network_error" };
+      }
+    },
+    onToast: (msg, kind = "") => toast(msg, kind),
     onSelectSfx: () => sfx.play("pick"),
     onPingSfx: () => sfx.play("ready"),
   });
@@ -1979,6 +2101,10 @@ function bindEvents() {
   await reloadRegistry();
   await checkServerHealth();
   setInterval(() => {
-    if (state.screen === "home" || state.screen === "custom") checkServerHealth();
+    if (state.screen === "home" || state.screen === "custom") {
+      checkServerHealth();
+    } else if (state.serverOnline && !state.presenceWs && (state.screen === "ranked" || state.screen === "room")) {
+      connectPresenceSocket();
+    }
   }, 6000);
 })();

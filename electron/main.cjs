@@ -248,12 +248,12 @@ function registerIpc() {
 
     ipcMain.handle("spectate:open", (_evt, payload) => {
         const settings = registry.getSettings();
-        const base = String(payload?.spectateBaseUrl || settings.spectateBaseUrl || "http://127.0.0.1:3000").replace(/\/+$/, "");
+        const base = String(payload?.spectateBaseUrl || settings.serverUrl || settings.spectateBaseUrl || "http://127.0.0.1:8000").replace(/\/+$/, "");
         let target = base;
         if (payload?.joinToken && payload?.wsUrl) {
             const params = new URLSearchParams({
-                spectate: payload.joinToken,
-                ws: payload.wsUrl,
+                u: Buffer.from(String(payload.wsUrl), "utf8").toString("base64"),
+                jt: String(payload.joinToken),
             });
             target = `${base}/?${params.toString()}`;
         }
