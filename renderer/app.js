@@ -20,6 +20,10 @@ const MAP_LABELS = {
   desert: "SA MẠC",
   savannah: "COBALT",
 };
+const MAP_SIZE_LABELS = {
+  default: "MẶC ĐỊNH",
+  large: "LARGE",
+};
 const PRESET_AVATARS = [
   { key: "crest_gold", img: "assets/img/icon_app.png" },
   { key: "crest_crown", img: "assets/img/crown.svg" },
@@ -56,6 +60,7 @@ const state = {
   queueMode: "ranked_commander",
   createFactionCount: 2,
   createMap: "main",
+  createMapSize: "large",
   createBattleMode: "normal",
   pickerMode: "custom",
   pickerCounts: {},
@@ -802,7 +807,13 @@ function renderCustomShield() {
   $("shield-faction-num").textContent = String(n);
   $("create-max-bots-val").textContent = String(maxBots);
   $("create-total-cap").textContent = String(n * maxBots);
-  $("shield-map-label").textContent = `${MAP_LABELS[state.createMap] || "ĐỒNG CỎ"} · ${maxBots} BOT/PHE`;
+  $("shield-map-label").textContent = `${MAP_LABELS[state.createMap] || "ĐỒNG CỎ"} (${MAP_SIZE_LABELS[state.createMapSize] || "LARGE"}) · ${maxBots} BOT/PHE`;
+  const sizeHint = $("create-map-size-hint");
+  if (sizeHint) {
+    sizeHint.textContent = state.createMapSize === "default"
+      ? "Bản đồ gốc Survev (~720–768) · Gọn nhẹ, nhịp độ giao tranh nhanh"
+      : "960×960 · Mở rộng như Đấu Hạng, rải thêm nhiều công trình & loot";
+  }
 
   $("shield-stars").innerHTML = Array.from({ length: n }, (_, i) =>
     `<span class="shield-star" style="background:${FACTION_COLORS[i]};box-shadow:0 0 10px ${FACTION_COLORS[i]}"></span>`,
@@ -832,6 +843,7 @@ async function createCustomRoom() {
         frame: state.settings.avatarFrame,
         title,
         mapName: state.createMap,
+        mapSize: state.createMapSize,
         battleMode: state.createBattleMode,
         factionCount: state.createFactionCount,
         maxBotsPerFaction,
@@ -927,10 +939,11 @@ function renderRoom() {
   $("room-code-display").textContent = r.code;
   $("room-title-display").textContent = r.title;
   const modeLabel = r.battleMode === "commander" ? "COMMANDER RTS" : "AUTO BATTLE";
-  $("room-meta-display").textContent = `${modeLabel} · ${r.factionCount} PHE · MAX ${r.maxBotsPerFaction} BOT/PHE · TỔNG ${r.totalBots}/${MAX_ROOM_BOTS}`;
+  $("room-meta-display").textContent = `${modeLabel} · ${MAP_LABELS[r.mapName] || r.mapName} (${MAP_SIZE_LABELS[r.mapSize || "large"]}) · ${r.factionCount} PHE · MAX ${r.maxBotsPerFaction} BOT/PHE · TỔNG ${r.totalBots}/${MAX_ROOM_BOTS}`;
   $("room-host-controls").classList.toggle("hidden", !isHost || r.matchType === "ranked" || r.matchType === "casual");
   if ($("room-battle-mode-select")) $("room-battle-mode-select").value = r.battleMode || "normal";
   $("room-map-select").value = r.mapName;
+  if ($("room-map-size-select")) $("room-map-size-select").value = r.mapSize || "large";
   $("room-faction-count-select").value = String(r.factionCount);
   $("room-max-bots-input").max = String(maxBotsForFactions(r.factionCount));
   $("room-max-bots-input").value = String(r.maxBotsPerFaction);
@@ -1713,6 +1726,13 @@ function bindEvents() {
     setBackdrop(state.createMap);
     renderCustomShield();
   }));
+  document.querySelectorAll("#create-map-size .rule-btn").forEach((btn) => btn.addEventListener("click", () => {
+    document.querySelectorAll("#create-map-size .rule-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.createMapSize = btn.dataset.msize === "default" ? "default" : "large";
+    sfx.play("pick");
+    renderCustomShield();
+  }));
   document.querySelectorAll("#create-factions .f-pick-btn").forEach((btn) => btn.addEventListener("click", () => {
     document.querySelectorAll("#create-factions .f-pick-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
@@ -1736,6 +1756,7 @@ function bindEvents() {
   });
   $("room-battle-mode-select").addEventListener("change", () => sendWs({ type: "update_config", battleMode: $("room-battle-mode-select").value }));
   $("room-map-select").addEventListener("change", () => sendWs({ type: "update_config", mapName: $("room-map-select").value }));
+  $("room-map-size-select")?.addEventListener("change", () => sendWs({ type: "update_config", mapSize: $("room-map-size-select").value }));
   $("room-faction-count-select").addEventListener("change", () => sendWs({ type: "update_config", factionCount: Number($("room-faction-count-select").value) }));
   $("room-max-bots-input").addEventListener("change", () => sendWs({ type: "update_config", maxBotsPerFaction: Number($("room-max-bots-input").value) }));
   $("btn-room-add-bot").addEventListener("click", async () => addBotFromPath(await api.pickBotFolder()));

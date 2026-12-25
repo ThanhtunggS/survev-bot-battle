@@ -351,6 +351,15 @@
           </div>
 
           <div class="g-field">
+            <span>Kích thước bản đồ</span>
+            <div class="rule-toggle-row" id="create-map-size">
+              <button type="button" class="rule-btn sfx-hover" data-msize="default">Mặc định (Survev)</button>
+              <button type="button" class="rule-btn active sfx-hover" data-msize="large">Large · Nhiều Loot</button>
+            </div>
+            <div class="range-hint" id="create-map-size-hint">960×960 · Mở rộng như Đấu Hạng, rải thêm nhiều công trình &amp; loot</div>
+          </div>
+
+          <div class="g-field">
             <span>Giới hạn Bot / Phe: <strong class="gold-text" id="create-max-bots-val">20</strong></span>
             <input type="range" id="create-max-bots" min="1" max="60" value="20" />
             <div class="range-hint">Tổng phòng: <strong id="create-total-cap">40</strong> / 120 bot</div>
@@ -430,6 +439,10 @@
               <option value="woods">Rừng xuân</option>
               <option value="desert">Sa mạc</option>
               <option value="savannah">Cobalt</option>
+            </select>
+            <select id="room-map-size-select" title="Kích thước bản đồ">
+              <option value="default">Map Mặc định</option>
+              <option value="large">Map Large (Nhiều Loot)</option>
             </select>
             <select id="room-faction-count-select" title="Số phe">
               <option value="2">2 Phe</option>

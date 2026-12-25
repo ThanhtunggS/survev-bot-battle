@@ -564,8 +564,16 @@
       }
 
       this.view = view;
-      this.mapW = view.mapWidth || 960;
-      this.mapH = view.mapHeight || 960;
+      const nextW = view.mapWidth || 960;
+      const nextH = view.mapHeight || 960;
+      const sizeChanged = nextW !== this.mapW || nextH !== this.mapH;
+      this.mapW = nextW;
+      this.mapH = nextH;
+      if (isNewGame || sizeChanged) {
+        this.cam.x = this.mapW * 0.5;
+        this.cam.y = this.mapH * 0.5;
+        this._savedOverviewCam = { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom };
+      }
       if (view.observerOnly && !this.viewOnly) {
         this.viewOnly = true;
         this._syncObserverModeUI();
