@@ -37,9 +37,9 @@
     free: "AI TỰ DO",
   };
   const SPACING_UNITS = {
-    tight: 3.4,
-    normal: 5.8,
-    wide: 9.2,
+    tight: 4.2,
+    normal: 7.2,
+    wide: 11.2,
   };
 
   function escapeHtml(s) {
@@ -118,7 +118,6 @@
 
       this.mapW = 960;
       this.mapH = 960;
-      this.explored = new Uint8Array(FOG_GRID * FOG_GRID);
 
       // Camera & 3-tier zoom state
       this.cam = { x: 480, y: 480, zoom: 0.88, minZoom: MIN_ZOOM, maxZoom: MAX_TACTICAL_ZOOM };
@@ -186,6 +185,13 @@
       this._didAutoFocus = false;
       this._lastFilterSig = "";
       this._lastHudTs = 0;
+      this._lastFogRenderTs = 0;
+      this._lastMinimapTs = 0;
+      this._lastFactionsHudSig = "";
+      this._exploredMaskCanvas = null;
+      this._exploredMaskCtx = null;
+      this._visionStampCanvas = null;
+      this._minimapTerrainCanvas = null;
     }
 
     init(callbacks = {}) {
@@ -201,11 +207,34 @@
         this.terrainCanvas.width = TERRAIN_RES;
         this.terrainCanvas.height = TERRAIN_RES;
       }
+      if (!this._minimapTerrainCanvas) {
+        this._minimapTerrainCanvas = document.createElement("canvas");
+        this._minimapTerrainCanvas.width = 188;
+        this._minimapTerrainCanvas.height = 188;
+      }
       if (!this.fogCanvas) {
         this.fogCanvas = document.createElement("canvas");
-        this.fogCanvas.width = 480;
-        this.fogCanvas.height = 480;
+        this.fogCanvas.width = 320;
+        this.fogCanvas.height = 320;
         this.fogCtx = this.fogCanvas.getContext("2d");
+      }
+      if (!this._exploredMaskCanvas) {
+        this._exploredMaskCanvas = document.createElement("canvas");
+        this._exploredMaskCanvas.width = 320;
+        this._exploredMaskCanvas.height = 320;
+        this._exploredMaskCtx = this._exploredMaskCanvas.getContext("2d");
+      }
+      if (!this._visionStampCanvas) {
+        const s = 128;
+        this._visionStampCanvas = document.createElement("canvas");
+        this._visionStampCanvas.width = s;
+        this._visionStampCanvas.height = s;
+        const sc = this._visionStampCanvas.getContext("2d");
+        const grad = sc.createRadialGradient(s * 0.5, s * 0.5, s * 0.39, s * 0.5, s * 0.5, s * 0.5);
+        grad.addColorStop(0, "rgba(255,255,255,1)");
+        grad.addColorStop(1, "rgba(255,255,255,0)");
+        sc.fillStyle = grad;
+        sc.fillRect(0, 0, s, s);
       }
 
       if (!this._bound) {
@@ -250,7 +279,10 @@
       if (gameId && gameId !== this.lastGameId) {
         this.lastGameId = gameId;
         this.lastPhase = "deployment";
-        this.explored.fill(0);
+        this._exploredMaskCtx?.clearRect(0, 0, 320, 320);
+        this._lastFogRenderTs = 0;
+        this._lastMinimapTs = 0;
+        this._lastFactionsHudSig = "";
         this.view = null;
         this.cam.x = 480;
         this.cam.y = 480;
@@ -288,12 +320,14 @@
     _hideLiveFrame() {
       this.liveFrame?.classList.remove("live-visible");
       this.liveFrame?.classList.add("hidden");
+      try { this.liveFrame?.contentWindow?.postMessage({ type: "cmd_set_visible", visible: false }, "*"); } catch { /* ignore */ }
       document.getElementById("cmd-spectate-bar")?.classList.add("hidden");
       if (this.canvas) this.canvas.style.background = "";
     }
 
     _showLiveFrame() {
       this.liveFrame?.classList.remove("hidden");
+      try { this.liveFrame?.contentWindow?.postMessage({ type: "cmd_set_visible", visible: true }, "*"); } catch { /* ignore */ }
       // Force transition paint
       requestAnimationFrame(() => {
         if (this.viewMode === "spectate") {
@@ -479,7 +513,8 @@
       const isNewGame = view.gameId && view.gameId !== this.lastGameId;
       if (isNewGame) {
         this.lastGameId = view.gameId;
-        this.explored.fill(0);
+        this._exploredMaskCtx?.clearRect(0, 0, 320, 320);
+        this._lastFogRenderTs = 0;
         this.lastPhase = view.phase || "deployment";
         this._autoGroupsAssigned = false;
       }
@@ -507,50 +542,57 @@
         if (this.callbacks.onPhaseChange) this.callbacks.onPhaseChange("combat", "deployment");
       }
 
-      // Stamp Fog of War explored memory cells & detect combat hotspots
+      // Stamp smooth explored Fog-of-War mask (10 Hz, zero blocky grid!) & prune dead IDs
       const allies = view.allies || [];
-      const cellW = this.mapW / FOG_GRID;
-      const cellH = this.mapH / FOG_GRID;
       const now = performance.now();
+      const maskCtx = this._exploredMaskCtx;
+      const mw = this._exploredMaskCanvas ? this._exploredMaskCanvas.width : 320;
+      const mh = this._exploredMaskCanvas ? this._exploredMaskCanvas.height : 320;
+      const msx = mw / this.mapW;
+      const msy = mh / this.mapH;
+      const liveAllyNumericIds = new Set();
+
       for (let i = 0; i < allies.length; i++) {
         const a = allies[i];
         if (!a || (a.health <= 0 && !a.downed)) continue;
-        // Detect combat hotspot (taking damage or shooting)
+        liveAllyNumericIds.add(a.id);
+
         const prevHp = this._prevAllyHp.get(a.id);
         if ((prevHp !== undefined && a.health < prevHp - 1) || a.recentlyFired) {
           this._recordHotspot(a.pos.x, a.pos.y, now);
         }
         this._prevAllyHp.set(a.id, a.health);
 
-        // Seed smooth position immediately for brand-new units
         if (!this._unitSmooth.has(a.id)) {
           this._unitSmooth.set(a.id, { x: a.pos.x, y: a.pos.y, dx: a.dir?.x ?? 1, dy: a.dir?.y ?? 0 });
         }
 
-        const rad = a.visionRad || 38;
-        const minGx = Math.max(0, Math.floor((a.pos.x - rad) / cellW));
-        const maxGx = Math.min(FOG_GRID - 1, Math.ceil((a.pos.x + rad) / cellW));
-        const minGy = Math.max(0, Math.floor((a.pos.y - rad) / cellH));
-        const maxGy = Math.min(FOG_GRID - 1, Math.ceil((a.pos.y + rad) / cellH));
-        const rSq = rad * rad;
-        for (let gy = minGy; gy <= maxGy; gy++) {
-          const dy = (gy + 0.5) * cellH - a.pos.y;
-          const row = gy * FOG_GRID;
-          for (let gx = minGx; gx <= maxGx; gx++) {
-            if (this.explored[row + gx]) continue;
-            const dx = (gx + 0.5) * cellW - a.pos.x;
-            if (dx * dx + dy * dy <= rSq) {
-              this.explored[row + gx] = 1;
-            }
-          }
+        if (maskCtx && this._visionStampCanvas) {
+          const radPx = (a.visionRad || 38) * msx;
+          const cx = a.pos.x * msx;
+          const cy = mh - a.pos.y * msy;
+          maskCtx.drawImage(this._visionStampCanvas, cx - radPx, cy - radPx, radPx * 2, radPx * 2);
         }
       }
 
+      const liveEnemyNumericIds = new Set();
       for (const e of view.visibleEnemies || []) {
+        liveEnemyNumericIds.add(e.id);
         if (!this._enemySmooth.has(e.id)) {
           this._enemySmooth.set(e.id, { x: e.pos.x, y: e.pos.y, dx: e.dir?.x ?? 1, dy: e.dir?.y ?? 0 });
         }
         if (e.recentlyFired) this._recordHotspot(e.pos.x, e.pos.y, now);
+      }
+
+      // Prune dead units from smooth caches to keep memory bounded
+      for (const id of this._unitSmooth.keys()) {
+        if (!liveAllyNumericIds.has(id)) {
+          this._unitSmooth.delete(id);
+          this._prevAllyHp.delete(id);
+        }
+      }
+      for (const id of this._enemySmooth.keys()) {
+        if (!liveEnemyNumericIds.has(id)) this._enemySmooth.delete(id);
       }
 
       // Prune dead units from selection
@@ -819,6 +861,14 @@
         ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, th); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(tw, i); ctx.stroke();
       }
+      this._syncMinimapTerrainCache();
+    }
+
+    _syncMinimapTerrainCache() {
+      if (!this._minimapTerrainCanvas || !this.terrainCanvas) return;
+      const mctx = this._minimapTerrainCanvas.getContext("2d");
+      mctx.clearRect(0, 0, this._minimapTerrainCanvas.width, this._minimapTerrainCanvas.height);
+      mctx.drawImage(this.terrainCanvas, 0, 0, this._minimapTerrainCanvas.width, this._minimapTerrainCanvas.height);
     }
 
     _renderTerrainCache(layout) {
@@ -946,6 +996,7 @@
         ctx.fillText(pl.name, p.x, p.y);
       }
       ctx.restore();
+      this._syncMinimapTerrainCache();
     }
 
     /* ============================================================
@@ -1189,15 +1240,22 @@
       const hud = document.getElementById("cmd-factions-hud");
       if (hud && this.room?.factions) {
         const statsMap = new Map((v.factionStats || []).map((s) => [s.teamId, s]));
-        hud.innerHTML = this.room.factions.map((f) => {
+        const sig = this.room.factions.map((f) => {
           const st = statsMap.get(f.id) || { alive: 0, total: f.usedBots || 0, kills: 0 };
-          const isMine = f.id === v.factionId;
-          return `<div class="cmd-faction-chip" style="--f-color:${escapeHtml(f.color)}${isMine ? ";box-shadow:inset 0 -2px 0 rgba(250,227,156,0.9),0 8px 24px rgba(0,0,0,0.45)" : ""}">
-            <span>${escapeHtml(f.name)}${isMine ? " (Bạn)" : ""}</span>
-            <span>Sống: ${st.alive}/${st.total}</span>
-            <span>Kills: ${st.kills}</span>
-          </div>`;
-        }).join("");
+          return `${f.id}:${st.alive}/${st.total}:${st.kills}`;
+        }).join("|");
+        if (sig !== this._lastFactionsHudSig) {
+          this._lastFactionsHudSig = sig;
+          hud.innerHTML = this.room.factions.map((f) => {
+            const st = statsMap.get(f.id) || { alive: 0, total: f.usedBots || 0, kills: 0 };
+            const isMine = f.id === v.factionId;
+            return `<div class="cmd-faction-chip" style="--f-color:${escapeHtml(f.color)}${isMine ? ";box-shadow:inset 0 -2px 0 rgba(250,227,156,0.9),0 8px 24px rgba(0,0,0,0.45)" : ""}">
+              <span>${escapeHtml(f.name)}${isMine ? " (Bạn)" : ""}</span>
+              <span>Sống: ${st.alive}/${st.total}</span>
+              <span>Kills: ${st.kills}</span>
+            </div>`;
+          }).join("");
+        }
       }
 
       const selEl = document.getElementById("cmd-selected-count");
@@ -1883,7 +1941,7 @@
         this._stepInterpolation(dt);
         this._stepCamera(dt);
         this._renderMain(ts);
-        this._renderMinimap();
+        this._renderMinimap(ts);
         this._rafId = requestAnimationFrame(tick);
       };
       this._rafId = requestAnimationFrame(tick);
@@ -1945,45 +2003,43 @@
       if (moved) this._clampCam();
     }
 
-    _renderFogCanvas() {
+    _renderFogCanvas(now = performance.now(), minIntervalMs = 66) {
+      if (now - this._lastFogRenderTs < minIntervalMs) return;
+      this._lastFogRenderTs = now;
+
       const fw = this.fogCanvas.width;
       const fh = this.fogCanvas.height;
       const fctx = this.fogCtx;
 
       fctx.globalCompositeOperation = "source-over";
+      fctx.globalAlpha = 1;
       fctx.clearRect(0, 0, fw, fh);
       fctx.fillStyle = "rgba(4, 8, 15, 0.86)";
       fctx.fillRect(0, 0, fw, fh);
 
+      // 1 single drawImage for explored shroud (replaces 14,400 fillRects!)
       fctx.globalCompositeOperation = "destination-out";
-      const cw = fw / FOG_GRID;
-      const ch = fh / FOG_GRID;
-      fctx.fillStyle = "rgba(0,0,0,0.46)";
-      for (let gy = 0; gy < FOG_GRID; gy++) {
-        const row = gy * FOG_GRID;
-        const dy = fh - (gy + 1) * ch;
-        for (let gx = 0; gx < FOG_GRID; gx++) {
-          if (this.explored[row + gx]) fctx.fillRect(gx * cw, dy, cw + 0.5, ch + 0.5);
-        }
+      if (this._exploredMaskCanvas) {
+        fctx.globalAlpha = 0.46;
+        fctx.drawImage(this._exploredMaskCanvas, 0, 0, fw, fh);
       }
 
+      // Blit pre-rendered soft vision circle stamp (0 gradient allocations!)
+      fctx.globalAlpha = 1;
       const allies = this.view?.allies || [];
       const sx = fw / this.mapW;
       const sy = fh / this.mapH;
-      for (let i = 0; i < allies.length; i++) {
-        const a = allies[i];
-        if (!a || (a.health <= 0 && !a.downed)) continue;
-        const sp = this._getSmoothUnitPos(a);
-        const radPx = (a.visionRad || 38) * sx;
-        const cx = sp.x * sx;
-        const cy = fh - sp.y * sy;
-        const grad = fctx.createRadialGradient(cx, cy, radPx * 0.86, cx, cy, radPx);
-        grad.addColorStop(0, "rgba(0,0,0,1)");
-        grad.addColorStop(1, "rgba(0,0,0,0)");
-        fctx.fillStyle = grad;
-        fctx.beginPath();
-        fctx.arc(cx, cy, radPx, 0, Math.PI * 2);
-        fctx.fill();
+      const stamp = this._visionStampCanvas;
+      if (stamp) {
+        for (let i = 0; i < allies.length; i++) {
+          const a = allies[i];
+          if (!a || (a.health <= 0 && !a.downed)) continue;
+          const sp = this._getSmoothUnitPos(a);
+          const radPx = (a.visionRad || 38) * sx;
+          const cx = sp.x * sx;
+          const cy = fh - sp.y * sy;
+          fctx.drawImage(stamp, cx - radPx, cy - radPx, radPx * 2, radPx * 2);
+        }
       }
       fctx.globalCompositeOperation = "source-over";
     }
@@ -2046,7 +2102,7 @@
         const tl = this.worldToScreen(0, this.mapH);
         const br = this.worldToScreen(this.mapW, 0);
         ctx.drawImage(this.terrainCanvas, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
-        this._renderFogCanvas();
+        this._renderFogCanvas(now, 66);
         ctx.drawImage(this.fogCanvas, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
       }
 
@@ -2117,29 +2173,119 @@
         }
       }
 
-      // Order path lines
+      // Decluttered, O(1)-batched Order Arrows & Lines
       const allies = v.allies || [];
-      for (const a of allies) {
+      const orderGroups = new Map();
+      const smallBatches = new Map(); // stance -> [{ p1, p2, r }]
+
+      for (let i = 0; i < allies.length; i++) {
+        const a = allies[i];
         if (!a.order) continue;
+        const ord = a.order;
         const sp = this._getSmoothUnitPos(a);
-        const p1 = this.worldToScreen(sp.x, sp.y);
-        const p2 = this.worldToScreen(a.order.x, a.order.y);
-        const col = STANCE_COLORS[a.order.stance] || "#fae39c";
-        const isSel = a.commanderId === this.myId && this.selectedUnitIds.has(a.botUnitId);
-        if (!isSel && this.cam.zoom < TIER1_MAX_ZOOM && !isOverlayOnly) continue;
+        const dist = Math.hypot(ord.x - sp.x, ord.y - sp.y);
+        // Hide arrived order lines immediately
+        if (dist <= (ord.radius || 10) + 1.5) continue;
+
+        const isMine = a.commanderId === this.myId;
+        const isSel = isMine && this.selectedUnitIds.has(a.botUnitId);
+        if (isOverlayOnly) {
+          // Tier 3 Live Spectate: only show the currently spectated bot's line (or 1 group arrow below)
+          if (a.id !== this.liveCam.activePlayerId && !isSel) continue;
+          if (a.id === this.liveCam.activePlayerId) {
+            const p1 = this.worldToScreen(sp.x, sp.y);
+            const p2 = this.worldToScreen(ord.x, ord.y);
+            const st = ord.stance || "attack_move";
+            if (!smallBatches.has(st)) smallBatches.set(st, []);
+            smallBatches.get(st).push({ p1, p2, r: st === "hold" ? 6 : 4 });
+            continue;
+          }
+        } else if (!isSel && this.cam.zoom < TIER1_MAX_ZOOM) {
+          continue;
+        }
+
+        const gKey = `${ord.orderId || 0}_${ord.stance || "attack_move"}_${isMine ? "m" : "t"}`;
+        let grp = orderGroups.get(gKey);
+        if (!grp) {
+          grp = { stance: ord.stance || "attack_move", isMine, isSel, count: 0, sx: 0, sy: 0, tx: 0, ty: 0, items: [] };
+          orderGroups.set(gKey, grp);
+        }
+        grp.count++;
+        grp.sx += sp.x; grp.sy += sp.y;
+        grp.tx += ord.x; grp.ty += ord.y;
+        if (isSel) grp.isSel = true;
+        if (grp.count <= 5) grp.items.push({ sp, ord });
+      }
+
+      // Draw aggregated Squad Arrows for large orders (>5 units) and batched thin lines for small groups
+      for (const grp of orderGroups.values()) {
+        if (grp.count > 5 || isOverlayOnly) {
+          const cx1 = grp.sx / grp.count;
+          const cy1 = grp.sy / grp.count;
+          const cx2 = grp.tx / grp.count;
+          const cy2 = grp.ty / grp.count;
+          const p1 = this.worldToScreen(cx1, cy1);
+          const p2 = this.worldToScreen(cx2, cy2);
+          const col = STANCE_COLORS[grp.stance] || "#fae39c";
+          const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+          const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+          if (len > 14) {
+            ctx.save();
+            ctx.globalAlpha = grp.isSel ? 0.88 : (grp.isMine ? 0.52 : 0.3);
+            ctx.strokeStyle = col;
+            ctx.fillStyle = col;
+            ctx.lineWidth = grp.isSel ? 3.2 : 2.0;
+            ctx.setLineDash([8, 6]);
+            ctx.beginPath();
+            ctx.moveTo(p1.x, p1.y);
+            ctx.lineTo(p2.x, p2.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            // Arrowhead
+            ctx.beginPath();
+            ctx.moveTo(p2.x, p2.y);
+            ctx.lineTo(p2.x - Math.cos(ang - 0.45) * 11, p2.y - Math.sin(ang - 0.45) * 11);
+            ctx.lineTo(p2.x - Math.cos(ang + 0.45) * 11, p2.y - Math.sin(ang + 0.45) * 11);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+        } else {
+          const st = grp.stance;
+          if (!smallBatches.has(st)) smallBatches.set(st, []);
+          const arr = smallBatches.get(st);
+          for (const it of grp.items) {
+            arr.push({
+              p1: this.worldToScreen(it.sp.x, it.sp.y),
+              p2: this.worldToScreen(it.ord.x, it.ord.y),
+              r: st === "hold" ? 5.5 : 3.2,
+            });
+          }
+        }
+      }
+
+      if (smallBatches.size > 0) {
         ctx.save();
         ctx.setLineDash([6, 5]);
-        ctx.strokeStyle = col;
-        ctx.globalAlpha = isSel ? 0.85 : (a.commanderId === this.myId ? 0.48 : 0.25);
-        ctx.lineWidth = isSel ? 2 : 1.2;
-        ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y);
-        ctx.lineTo(p2.x, p2.y);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(p2.x, p2.y, a.order.stance === "hold" ? 6 : 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = col;
-        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.globalAlpha = 0.72;
+        for (const [st, items] of smallBatches.entries()) {
+          const col = STANCE_COLORS[st] || "#fae39c";
+          ctx.strokeStyle = col;
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          for (let i = 0; i < items.length; i++) {
+            ctx.moveTo(items[i].p1.x, items[i].p1.y);
+            ctx.lineTo(items[i].p2.x, items[i].p2.y);
+          }
+          ctx.stroke();
+          ctx.beginPath();
+          for (let i = 0; i < items.length; i++) {
+            ctx.moveTo(items[i].p2.x + items[i].r, items[i].p2.y);
+            ctx.arc(items[i].p2.x, items[i].p2.y, items[i].r, 0, Math.PI * 2);
+          }
+          ctx.fill();
+        }
         ctx.restore();
       }
 
@@ -2218,9 +2364,9 @@
         }
         if (isSel) {
           ctx.beginPath();
-          ctx.arc(p.x, p.y, baseR + 4, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, baseR + 3.5, 0, Math.PI * 2);
           ctx.strokeStyle = "#fae39c";
-          ctx.lineWidth = 2.4;
+          ctx.lineWidth = this.selectedUnitIds.size > 10 ? 1.6 : 2.3;
           ctx.stroke();
         }
 
@@ -2557,12 +2703,18 @@
       }
     }
 
-    _renderMinimap() {
+    _renderMinimap(now = performance.now()) {
       if (!this.mctx || !this.minimap) return;
+      if (now - this._lastMinimapTs < 66) return;
+      this._lastMinimapTs = now;
+
+      if (this._isLiveCamActive()) {
+        this._renderFogCanvas(now, 166);
+      }
       const mw = this.minimap.width;
       const mh = this.minimap.height;
       const ctx = this.mctx;
-      ctx.drawImage(this.terrainCanvas, 0, 0, mw, mh);
+      ctx.drawImage(this._minimapTerrainCanvas || this.terrainCanvas, 0, 0, mw, mh);
       ctx.drawImage(this.fogCanvas, 0, 0, mw, mh);
 
       const v = this.view;
