@@ -1,4 +1,44 @@
+# Dependencies & build outputs
 node_modules/
 dist/
+build/
+out/
 *.log
+npm-debug.log*
+yarn-error.log*
+
+# OS & IDE files
 .DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Personal data, accounts, profiles & runtime state
+.env
+.env.*
+!.env.example
+registry.json
+user-data/
+userData/
+profiles/
+accounts/
+sessions/
+avatars/
+*.local.json
+*.local.hjson
+*.cookie*
+
+# Secrets, keys & tokens
+credentials*
+secrets*
+tokens*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Databases & caches
+*.db
+*.sqlite*
+__pycache__/
+*.pyc
