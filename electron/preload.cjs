@@ -1,0 +1,27 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("botBattleAPI", {
+    pickBotFolder: () => ipcRenderer.invoke("dialog:pickBotFolder"),
+    pickBotFile: () => ipcRenderer.invoke("dialog:pickBotFile"),
+    pickAvatarImage: () => ipcRenderer.invoke("dialog:pickAvatarImage"),
+    getRegistryAll: () => ipcRenderer.invoke("registry:getAll"),
+    validateAndAddBot: (inputPath) => ipcRenderer.invoke("registry:validateAndAdd", inputPath),
+    revalidateBot: (botId) => ipcRenderer.invoke("registry:revalidate", botId),
+    updateBotConfig: (botId, patch) => ipcRenderer.invoke("registry:updateBotConfig", botId, patch),
+    addFriend: (friend) => ipcRenderer.invoke("registry:addFriend", friend),
+    removeFriend: (friendId) => ipcRenderer.invoke("registry:removeFriend", friendId),
+    savePresets: (presets, activePresetId) => ipcRenderer.invoke("registry:savePresets", presets, activePresetId),
+    recordMatchResult: (result) => ipcRenderer.invoke("registry:recordMatchResult", result),
+    removeBot: (botId) => ipcRenderer.invoke("registry:remove", botId),
+    getSettings: () => ipcRenderer.invoke("settings:get"),
+    saveSettings: (patch) => ipcRenderer.invoke("settings:save", patch),
+    testServerHealth: (serverUrl) => ipcRenderer.invoke("server:testHealth", serverUrl),
+    launchMatchBots: (payload) => ipcRenderer.invoke("bots:launchMatch", payload),
+    stopAllBots: () => ipcRenderer.invoke("bots:stopAll"),
+    getBotsStatus: () => ipcRenderer.invoke("bots:status"),
+    openSpectate: (payload) => ipcRenderer.invoke("spectate:open", payload),
+    openContractDoc: () => ipcRenderer.invoke("docs:openContract"),
+    onBotLog: (cb) => ipcRenderer.on("bots:log", (_e, data) => cb(data)),
+    onBotStatus: (cb) => ipcRenderer.on("bots:status", (_e, data) => cb(data)),
+    onValidatorProgress: (cb) => ipcRenderer.on("validator:progress", (_e, data) => cb(data)),
+});

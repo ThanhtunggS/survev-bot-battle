@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Survev Bot Battle</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- PERSISTENT LIVING SURVEV BATTLEFIELD BACKGROUND -->
+  <div class="bg-stage" id="bg-stage">
+    <div class="bg-layer active" id="bg-layer-a" style="background-image:url('assets/bg/faction.webp')"></div>
+    <div class="bg-layer" id="bg-layer-b"></div>
+    <div class="bg-vignette"></div>
+    <div class="bg-grid-shimmer"></div>
+    <canvas class="fx-canvas" id="fx-canvas"></canvas>
+  </div>
+
+  <!-- CINEMATIC DIAGONAL SCENE WIPE -->
+  <div class="scene-wipe" id="scene-wipe"></div>
+
+  <!-- REALTIME INVITE BANNER (Party / Friend Request) -->
+  <div class="invite-banner hidden" id="invite-banner">
+    <div class="invite-banner-body">
+      <strong id="invite-title">Lời mời tổ đội</strong>
+      <span id="invite-sub">Từ Chỉ huy</span>
+    </div>
+    <div class="btn-row">
+      <button class="btn-ghost-sm sfx-hover" id="btn-invite-decline">Từ chối</button>
+      <button class="btn-gold sfx-hover" style="padding:6px 14px;font-size:12px;" id="btn-invite-accept">Chấp nhận</button>
+    </div>
+  </div>
+
+  <div class="game-root">
+
+    <!-- ============================================================
+         SCREEN 1: SẢNH CHÍNH (Pure Full-Screen MOBA Lobby)
+         ============================================================ -->
+    <section class="screen active" id="screen-home">
+      <!-- Top-Left Commander Profile Crest -->
+      <div class="home-top-left">
+        <button class="profile-crest sfx-hover" id="home-profile-btn" title="Mở Hồ Sơ Chỉ Huy">
+          <div class="avt-frame frame-gold" id="home-avt-frame">
+            <div class="commander-avatar" id="commander-avatar">C</div>
+          </div>
+          <div class="crest-meta">
+            <div class="crest-name" id="commander-name-top">Chỉ huy</div>
+            <div class="crest-sub"><span id="home-bot-count">0</span> Bot sẵn sàng · <span id="home-winrate-mini">0% Win</span></div>
+          </div>
+        </button>
+      </div>
+
+      <!-- Top-Right Utility Icons -->
+      <div class="home-top-right">
+        <button class="signal-pill sfx-hover" id="server-lamp" title="Kết nối Server">
+          <span class="signal-bars"><i></i><i></i><i></i></span>
+          <span id="server-lamp-text">Offline</span>
+        </button>
+        <button class="icon-btn sfx-hover" id="btn-audio-toggle" title="Bật / Tắt âm thanh">
+          <span class="eq-bars" id="audio-eq"><i></i><i></i><i></i></span>
+        </button>
+        <button class="icon-btn sfx-hover" id="btn-home-network" title="Kết nối Server">
+          <img src="assets/img/globe.svg" alt="Server" />
+        </button>
+        <button class="icon-btn gear-btn sfx-hover" id="btn-open-settings" title="Cài đặt">
+          <img src="assets/img/cog.svg" alt="Cài đặt" />
+        </button>
+      </div>
+
+      <!-- Centerpiece Logo -->
+      <div class="home-center-hero">
+        <div class="hero-emblem-glow"></div>
+        <img class="home-logo" src="assets/img/survev_logo_full.png" alt="Survev" />
+        <div class="home-ribbon">
+          <span class="ribbon-line"></span>
+          <span class="ribbon-text">BOT BATTLE</span>
+          <span class="ribbon-line"></span>
+        </div>
+      </div>
+
+      <!-- Bottom Horizon Bar -->
+      <footer class="home-bottom-bar">
+        <div class="home-bottom-left">
+          <div class="home-ticker" id="home-ticker">
+            <span class="ticker-dot"></span>
+            <span id="home-ticker-text">Chọn GIAO ĐẤU để ghép trận 60 vs 60 hoặc Đấu Tùy Chỉnh để tự lập phòng.</span>
+          </div>
+          <div class="gold-horizon-line"></div>
+          <div class="home-dock">
+            <button class="dock-btn sfx-hover" id="dock-armory">
+              <img src="assets/img/loadout-outfit.svg" alt="" />
+              <span>Kho Bot</span>
+              <em class="dock-badge" id="bot-count-pill">0</em>
+            </button>
+            <button class="dock-btn sfx-hover" id="dock-bot-settings">
+              <img src="assets/img/bullets.svg" alt="" />
+              <span>Cài đặt Bot</span>
+            </button>
+            <button class="dock-btn sfx-hover" id="dock-quick-add">
+              <img src="assets/img/loadout-player-icon.svg" alt="" />
+              <span>Nạp Bot</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Bottom-Right Hero Action Cluster -->
+        <div class="home-action-cluster">
+          <button class="hex-action-btn sfx-hover" id="btn-home-custom" title="Tạo phòng hoặc tham gia bằng mã phòng">
+            <div class="hex-ring">
+              <img src="assets/img/crosshair.svg" alt="" />
+            </div>
+            <span class="hex-label">Đấu Tùy Chỉnh</span>
+          </button>
+
+          <button class="diamond-battle-btn sfx-hover" id="btn-home-ranked">
+            <span class="diamond-sheen"></span>
+            <span class="diamond-core">
+              <img class="diamond-crown" src="assets/img/crown.svg" alt="" />
+              <span class="diamond-title">GIAO ĐẤU</span>
+            </span>
+          </button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 2: ĐẤU HẠNG (Standard 60v60 MOBA Party & Matchmaking)
+         ============================================================ -->
+    <section class="screen" id="screen-ranked">
+      <header class="game-header">
+        <div class="game-header-left">
+          <button class="game-back-btn sfx-hover" id="btn-ranked-back">
+            <span>‹</span> QUAY LẠI
+          </button>
+          <div class="header-title-block">
+            <div class="header-eyebrow">ĐẤU TIÊU CHUẨN · 60 VS 60</div>
+            <h2>ĐẤU HẠNG</h2>
+          </div>
+        </div>
+
+        <!-- Quota Pills moved cleanly to Top-Right Header -->
+        <div class="game-header-right">
+          <div class="ranked-quota-pills">
+            <div class="quota-pill">PHE: <strong>60 BOT</strong></div>
+            <div class="quota-pill cyan">MỖI NGƯỜI: <strong id="ranked-quota-val">60 BOT</strong></div>
+            <div class="quota-pill">TỔ ĐỘI: <strong id="ranked-party-count">1 / 5</strong></div>
+          </div>
+          <button class="prep-chip sfx-hover" id="btn-ranked-bot-settings">Cài đặt Bot</button>
+          <button class="icon-btn sfx-hover" id="btn-ranked-audio" title="Âm thanh">
+            <span class="eq-bars eq-sync"><i></i><i></i><i></i></span>
+          </button>
+          <button class="icon-btn sfx-hover" id="btn-ranked-network" title="Kết nối Server">
+            <img src="assets/img/globe.svg" alt="Server" />
+          </button>
+          <button class="icon-btn gear-btn sfx-hover" id="btn-ranked-settings" title="Cài đặt">
+            <img src="assets/img/cog.svg" alt="Cài đặt" />
+          </button>
+        </div>
+      </header>
+
+      <div class="ranked-stage">
+        <!-- Center: 5-Slot MOBA Party Pedestals -->
+        <div class="ranked-party-area">
+          <div class="party-slots-grid" id="party-slots-grid"></div>
+
+          <div class="ranked-party-actions">
+            <button class="mode-bar-btn blue sfx-hover" id="btn-ranked-squad">SẮP XẾP ĐỘI HÌNH</button>
+            <button class="mode-bar-btn blue sfx-hover" id="btn-ranked-preset">ÁP DỤNG PRESET</button>
+            <button class="mode-bar-btn blue sfx-hover" id="btn-ranked-armory">KHO BOT</button>
+          </div>
+        </div>
+
+        <!-- Right: Online Friends & Players Sidebar -->
+        <aside class="ranked-friends-panel">
+          <div class="friends-panel-head">
+            <span>BẠN BÈ & ONLINE</span>
+            <button class="btn-ghost-sm sfx-hover" id="btn-ranked-refresh-online">Làm mới</button>
+          </div>
+          <div class="friends-tabs">
+            <button class="f-tab active" data-ftab="friends">Bạn bè</button>
+            <button class="f-tab" data-ftab="online">Đang online</button>
+          </div>
+          <div class="ranked-friends-list" id="ranked-friends-list"></div>
+          <button class="prep-chip sfx-hover" style="width:100%;" id="btn-ranked-add-friend">+ Thêm bạn bằng ID</button>
+        </aside>
+      </div>
+
+      <!-- Queue Radar Banner -->
+      <div class="queue-radar hidden" id="queue-radar">
+        <div class="radar-spinner"></div>
+        <div>
+          <strong>ĐANG TÌM ĐỐI THỦ...</strong>
+          <span id="queue-timer">00:00</span>
+        </div>
+        <button class="btn-danger sfx-hover" id="btn-cancel-queue">HỦY TÌM</button>
+      </div>
+
+      <footer class="ranked-bottom-bar">
+        <div class="cta-note" id="ranked-cta-note">Sẵn sàng — Ghép tự động 60 vs 60 hai nửa bản đồ</div>
+        <button class="start-game-btn gold sfx-hover" id="btn-ranked-find">TÌM TRẬN</button>
+      </footer>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 3: ĐẤU TÙY CHỈNH (Custom Room Creation & Join by ID)
+         ============================================================ -->
+    <section class="screen" id="screen-custom">
+      <header class="game-header">
+        <div class="game-header-left">
+          <button class="game-back-btn sfx-hover" id="btn-custom-back">
+            <span>‹</span> QUAY LẠI
+          </button>
+          <div class="header-title-block">
+            <div class="header-eyebrow">PHÒNG TỰ TẠO · TỐI ĐA 120 BOT</div>
+            <h2>ĐẤU TÙY CHỈNH</h2>
+          </div>
+        </div>
+
+        <div class="game-header-right">
+          <div class="room-id-search">
+            <input type="text" id="battle-join-code" placeholder="MÃ PHÒNG ID" maxlength="8" />
+            <button class="id-search-btn sfx-hover" id="btn-battle-join" title="Vào phòng bằng mã">⌕</button>
+          </div>
+          <button class="icon-btn sfx-hover" id="btn-custom-audio" title="Âm thanh">
+            <span class="eq-bars eq-sync"><i></i><i></i><i></i></span>
+          </button>
+          <button class="icon-btn sfx-hover" id="btn-custom-network" title="Kết nối Server">
+            <img src="assets/img/globe.svg" alt="Server" />
+          </button>
+          <button class="icon-btn gear-btn sfx-hover" id="btn-custom-settings" title="Cài đặt">
+            <img src="assets/img/cog.svg" alt="Cài đặt" />
+          </button>
+        </div>
+      </header>
+
+      <div class="battle-stage">
+        <div class="battle-left-panel">
+          <div class="panel-eyebrow">THIẾT LẬP PHÒNG</div>
+
+          <div class="mini-stat-single">
+            <strong id="battle-stat-bots">0</strong>
+            <span>Bot đã kiểm định sẵn sàng</span>
+          </div>
+
+          <label class="g-field">
+            <span>Tên phòng đấu</span>
+            <input type="text" id="create-title" placeholder="VD: Đại Chiến 3 Phe" maxlength="40" />
+          </label>
+
+          <div class="g-field">
+            <span>Bản đồ chiến trường</span>
+            <div class="map-thumb-grid" id="map-thumb-grid">
+              <button type="button" class="map-thumb active sfx-hover" data-map="main" style="background-image:url('assets/bg/main.webp')">
+                <span>Đồng cỏ</span>
+              </button>
+              <button type="button" class="map-thumb sfx-hover" data-map="woods" style="background-image:url('assets/bg/main_spring.webp')">
+                <span>Rừng xuân</span>
+              </button>
+              <button type="button" class="map-thumb sfx-hover" data-map="desert" style="background-image:url('assets/bg/desert.webp')">
+                <span>Sa mạc</span>
+              </button>
+              <button type="button" class="map-thumb sfx-hover" data-map="savannah" style="background-image:url('assets/bg/cobalt.webp')">
+                <span>Cobalt</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="g-field">
+            <span>Giới hạn Bot / Phe: <strong class="gold-text" id="create-max-bots-val">20</strong></span>
+            <input type="range" id="create-max-bots" min="1" max="60" value="20" />
+            <div class="range-hint">Tổng phòng: <strong id="create-total-cap">40</strong> / 120 bot</div>
+          </div>
+        </div>
+
+        <div class="battle-center-crest">
+          <div class="arena-shield-wrap">
+            <div class="shield-orbit" id="shield-orbit"></div>
+            <div class="arena-shield">
+              <div class="shield-inner">
+                <div class="shield-stars" id="shield-stars"></div>
+                <div class="shield-count" id="shield-faction-num">2</div>
+                <div class="shield-label">PHE CHIẾN ĐẤU</div>
+                <div class="shield-sub" id="shield-map-label">ĐỒNG CỎ · 20 BOT/PHE</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="faction-count-picker" id="create-factions">
+            <button type="button" data-val="2" class="f-pick-btn active sfx-hover">2 PHE</button>
+            <button type="button" data-val="3" class="f-pick-btn sfx-hover">3 PHE</button>
+            <button type="button" data-val="4" class="f-pick-btn sfx-hover">4 PHE</button>
+            <button type="button" data-val="5" class="f-pick-btn sfx-hover">5 PHE</button>
+          </div>
+
+          <div class="battle-quick-prep">
+            <button class="prep-chip sfx-hover" id="btn-battle-add-bot">+ Nạp Bot Từ Máy</button>
+            <button class="prep-chip sfx-hover" id="btn-battle-open-armory">Kho Bot</button>
+          </div>
+        </div>
+      </div>
+
+      <footer class="battle-bottom-bar">
+        <button class="mode-bar-btn blue sfx-hover" id="btn-battle-join-modal">VÀO BẰNG MÃ</button>
+        <button class="mode-bar-btn blue sfx-hover" id="btn-battle-bot-settings">CÀI ĐẶT BOT</button>
+        <button class="mode-bar-btn gold sfx-hover" id="btn-battle-create">TẠO PHÒNG ĐẤU</button>
+      </footer>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 4: PHÒNG ĐẤU (Custom Tree Draft + Live Match)
+         ============================================================ -->
+    <section class="screen" id="screen-room">
+      <header class="game-header room-header">
+        <div class="game-header-left">
+          <button class="game-back-btn sfx-hover" id="btn-leave-room">
+            <span>‹</span> RỜI PHÒNG
+          </button>
+          <button class="room-code-plate sfx-hover" id="btn-copy-code" title="Bấm để sao chép mã phòng">
+            <span class="plate-lbl">MÃ PHÒNG</span>
+            <strong id="room-code-display">------</strong>
+            <img src="assets/img/copy.svg" alt="Copy" />
+          </button>
+          <div class="header-title-block">
+            <div class="header-eyebrow" id="room-meta-display">Phòng Đấu</div>
+            <h2 id="room-title-display">Phòng Đấu</h2>
+          </div>
+        </div>
+
+        <div class="game-header-right">
+          <div class="room-host-controls" id="room-host-controls">
+            <select id="room-map-select" title="Đổi bản đồ">
+              <option value="main">Đồng cỏ</option>
+              <option value="woods">Rừng xuân</option>
+              <option value="desert">Sa mạc</option>
+              <option value="savannah">Cobalt</option>
+            </select>
+            <select id="room-faction-count-select" title="Số phe">
+              <option value="2">2 Phe</option>
+              <option value="3">3 Phe</option>
+              <option value="4">4 Phe</option>
+              <option value="5">5 Phe</option>
+            </select>
+            <label class="inline-cap" title="Tối đa bot mỗi phe">
+              <span>Max</span>
+              <input type="number" id="room-max-bots-input" min="1" max="60" value="20" />
+            </label>
+          </div>
+          <button class="prep-chip sfx-hover" id="btn-room-add-bot">+ Nạp Bot</button>
+          <button class="prep-chip sfx-hover" id="btn-room-bot-settings">Cài đặt Bot</button>
+          <button class="icon-btn sfx-hover" id="btn-room-audio" title="Âm thanh">
+            <span class="eq-bars eq-sync"><i></i><i></i><i></i></span>
+          </button>
+          <button class="icon-btn gear-btn sfx-hover" id="btn-room-settings" title="Cài đặt">
+            <img src="assets/img/cog.svg" alt="" />
+          </button>
+        </div>
+      </header>
+
+      <div class="factions-stage">
+        <div class="factions-grid" id="factions-grid"></div>
+      </div>
+
+      <footer class="room-bottom-bar">
+        <div class="room-chat-box">
+          <div class="chat-feed" id="chat-feed"></div>
+          <form class="chat-form" id="chat-form">
+            <input type="text" id="chat-input" placeholder="Nhắn tin trong phòng..." maxlength="200" />
+            <button type="submit" class="chat-send-btn sfx-hover">GỬI</button>
+          </form>
+        </div>
+
+        <div class="room-cta-cluster">
+          <div class="cta-note" id="room-cta-note"></div>
+          <button class="start-game-btn sfx-hover" id="btn-room-cta">KHAI CHIẾN</button>
+        </div>
+      </footer>
+
+      <!-- Live Match HUD Overlay -->
+      <div class="match-overlay hidden" id="match-overlay">
+        <div class="match-card">
+          <div class="match-header">
+            <div>
+              <div class="live-pill">● TRẬN ĐẤU ĐANG DIỄN RA</div>
+              <h2 id="match-timer">00:00</h2>
+            </div>
+            <div class="match-actions">
+              <button class="btn-cyan sfx-hover" id="btn-open-spectate">Xem Trực Tiếp</button>
+              <button class="btn-danger sfx-hover" id="btn-stop-local-bots">Dừng Bot Của Tôi</button>
+            </div>
+          </div>
+          <div class="live-factions-bars" id="live-factions-bars"></div>
+          <div class="local-bot-status" id="local-bot-status">Bot cục bộ: 0 đang chạy</div>
+        </div>
+      </div>
+
+      <!-- Victory Podium -->
+      <div class="modal-backdrop hidden" id="victory-modal">
+        <div class="modal-card victory-card">
+          <img class="victory-crest" src="assets/img/chicken.svg" alt="Winner" />
+          <div class="header-eyebrow">TRẬN ĐẤU KẾT THÚC</div>
+          <h2 id="victory-faction-name">Phe Chiến Thắng</h2>
+          <div class="victory-table" id="victory-table"></div>
+          <div class="modal-actions">
+            <button class="btn-gold sfx-hover" id="btn-return-lobby">Tiếp tục</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 5: KHO BOT (Clean Gallery -> Click Card to Configure)
+         ============================================================ -->
+    <section class="screen" id="screen-armory">
+      <header class="game-header">
+        <div class="game-header-left">
+          <button class="game-back-btn sfx-hover" id="btn-armory-back">
+            <span>‹</span> QUAY LẠI
+          </button>
+          <div class="header-title-block">
+            <div class="header-eyebrow">BỘ SƯU TẬP BOT</div>
+            <h2>KHO BOT</h2>
+          </div>
+        </div>
+
+        <div class="game-header-right">
+          <button class="prep-chip sfx-hover" id="btn-armory-bot-settings">Cài đặt Bot</button>
+          <button class="prep-chip sfx-hover" id="btn-add-bot-file">Chọn File</button>
+          <button class="icon-btn gear-btn sfx-hover" id="btn-armory-settings" title="Cài đặt">
+            <img src="assets/img/cog.svg" alt="" />
+          </button>
+        </div>
+      </header>
+
+      <div class="armory-stage">
+        <div class="bots-grid" id="bots-grid"></div>
+      </div>
+
+      <footer class="armory-bottom-bar">
+        <div class="muted" id="armory-summary-text">Bấm vào từng bot để tùy chỉnh, kiểm tra lại hoặc xóa.</div>
+        <button class="start-game-btn gold sfx-hover" id="btn-armory-add-folder">+ ĐĂNG KÝ BOT</button>
+      </footer>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 6: THIẾT LẬP BOT & ĐỘI HÌNH (Full-Screen Interactive Studio!)
+         ============================================================ -->
+    <section class="screen" id="screen-bot-studio">
+      <header class="game-header">
+        <div class="game-header-left">
+          <button class="game-back-btn sfx-hover" id="btn-studio-back">
+            <span>‹</span> QUAY LẠI
+          </button>
+          <div class="header-title-block">
+            <div class="header-eyebrow">CHIẾN THUẬT & ĐỘI HÌNH</div>
+            <h2>CÀI ĐẶT BOT</h2>
+          </div>
+        </div>
+
+        <div class="game-header-right">
+          <div class="studio-preset-pills" id="bs-preset-tabs"></div>
+          <button class="icon-btn sfx-hover" id="btn-studio-audio" title="Âm thanh">
+            <span class="eq-bars eq-sync"><i></i><i></i><i></i></span>
+          </button>
+          <button class="icon-btn gear-btn sfx-hover" id="btn-studio-settings" title="Cài đặt">
+            <img src="assets/img/cog.svg" alt="Cài đặt" />
+          </button>
+        </div>
+      </header>
+
+      <div class="studio-stage">
+        <!-- Left/Center: Interactive 60-Bot Formation Visualizer & Bot Ratio Cards -->
+        <div class="studio-formation-panel">
+          <div class="formation-head">
+            <div>
+              <div class="panel-eyebrow">MÔ PHỎNG ĐỘI HÌNH RA TRẬN (60 BOT)</div>
+              <div class="formation-rename-row">
+                <input type="text" id="bs-preset-name" class="preset-name-input" maxlength="24" placeholder="Tên đội hình..." />
+                <button class="btn-ghost-sm sfx-hover" id="btn-studio-even">Chia đều</button>
+                <button class="btn-ghost-sm sfx-hover" id="btn-studio-clear">Đặt lại</button>
+              </div>
+            </div>
+            <div class="quota-preview-strip" id="bs-quota-preview"></div>
+          </div>
+
+          <!-- Interactive 60-Unit Glowing Formation Grid + Proportion Bar -->
+          <div class="army-visualizer-box">
+            <div class="army-dots-grid" id="bs-army-dots"></div>
+            <div class="squad-ratio-bar" id="bs-ratio-bar"></div>
+          </div>
+
+          <!-- Interactive Bot Cards with Sliders & Quick Chips -->
+          <div class="studio-bot-deck" id="bs-preset-shares"></div>
+        </div>
+
+        <!-- Right: Visual Tactical & Engine Controls -->
+        <aside class="studio-engine-panel">
+          <div class="panel-eyebrow">CHẾ ĐỘ VẬN HÀNH BOT</div>
+          <div class="perf-profile-grid" id="bs-perf-profiles">
+            <button type="button" class="perf-chip sfx-hover" data-profile="smooth">
+              <strong>Siêu mượt</strong>
+              <span>20 Hz · 224 MB</span>
+            </button>
+            <button type="button" class="perf-chip sfx-hover" data-profile="balanced">
+              <strong>Cân bằng</strong>
+              <span>25 Hz · 256 MB</span>
+            </button>
+            <button type="button" class="perf-chip sfx-hover" data-profile="max">
+              <strong>Tối đa</strong>
+              <span>33 Hz · 320 MB</span>
+            </button>
+          </div>
+
+          <div class="panel-eyebrow" style="margin-top:4px;">KIỂU ĐIỀU KHIỂN MẶC ĐỊNH</div>
+          <div class="move-tile-grid" id="bs-move-tiles">
+            <button type="button" class="move-tile active sfx-hover" data-move="wasd">
+              <strong>WASD 8 Hướng</strong>
+              <span>Chuẩn cho bot RL train bằng bàn phím</span>
+            </button>
+            <button type="button" class="move-tile sfx-hover" data-move="touch">
+              <strong>Touch 360°</strong>
+              <span>Di chuyển mượt tự do mọi góc độ</span>
+            </button>
+          </div>
+
+          <div class="engine-sliders-box">
+            <label class="g-field">
+              <span>Tần số phản xạ (Tick Hz): <strong class="gold-text" id="bs-tick-val">25</strong></span>
+              <input type="range" id="bs-tick-hz" min="5" max="33" value="25" />
+            </label>
+            <label class="g-field">
+              <span>Độ trễ thả mỗi bot (ms): <strong class="gold-text" id="bs-stagger-val">120</strong></span>
+              <input type="range" id="bs-stagger-ms" min="30" max="400" step="10" value="120" />
+            </label>
+            <label class="g-field">
+              <span>RAM tối đa mỗi Node bot (MB): <strong class="gold-text" id="bs-ram-val">256</strong></span>
+              <input type="range" id="bs-ram-mb" min="128" max="512" step="32" value="256" />
+            </label>
+            <div class="load-meter" id="bs-load-meter">Tải dự kiến (60 bot): Vừa phải</div>
+          </div>
+        </aside>
+      </div>
+
+      <footer class="studio-bottom-bar">
+        <div class="muted" id="bs-footer-hint">Preset đang chọn sẽ được dùng ngay khi bạn bấm <strong>Áp dụng Preset</strong> trong Đấu Hạng.</div>
+        <button class="start-game-btn gold sfx-hover" id="btn-save-bot-settings">LƯU THIẾT LẬP</button>
+      </footer>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 7: HỒ SƠ CHỈ HUY (Dedicated MOBA Player Profile UI)
+         ============================================================ -->
+    <section class="screen" id="screen-profile">
+      <header class="game-header">
+        <div class="game-header-left">
+          <button class="game-back-btn sfx-hover" id="btn-profile-back">
+            <span>‹</span> QUAY LẠI
+          </button>
+          <div class="header-title-block">
+            <div class="header-eyebrow">TRANG CÁ NHÂN</div>
+            <h2>HỒ SƠ CHỈ HUY</h2>
+          </div>
+        </div>
+        <div class="game-header-right">
+          <button class="icon-btn gear-btn sfx-hover" id="btn-profile-settings" title="Cài đặt">
+            <img src="assets/img/cog.svg" alt="" />
+          </button>
+        </div>
+      </header>
+
+      <div class="profile-stage">
+        <aside class="profile-portrait-card">
+          <div class="avt-frame avt-xl frame-gold" id="prof-avt-frame">
+            <div class="commander-avatar avt-xl-inner" id="prof-avatar-display">C</div>
+          </div>
+          <div class="prof-id-chip" id="btn-copy-commander-id" title="Bấm để sao chép ID Chỉ huy">
+            ID: <strong id="prof-commander-id">---</strong>
+          </div>
+
+          <div class="avatar-picker-row">
+            <button class="btn-ghost-sm sfx-hover" id="btn-pick-avatar-file">Tải ảnh AVT</button>
+            <button class="btn-ghost-sm sfx-hover" id="btn-cycle-avatar">Đổi biểu tượng</button>
+          </div>
+
+          <div class="frame-swatches" id="frame-swatches">
+            <button type="button" class="frame-swatch active" data-frame="gold" style="background:#c89b3c" title="Khung Vàng"></button>
+            <button type="button" class="frame-swatch" data-frame="cyan" style="background:#0ac8b9" title="Khung Lam Ngọc"></button>
+            <button type="button" class="frame-swatch" data-frame="crimson" style="background:#ef4444" title="Khung Đỏ Thẫm"></button>
+            <button type="button" class="frame-swatch" data-frame="emerald" style="background:#10b981" title="Khung Lục Bảo"></button>
+          </div>
+
+          <label class="g-field" style="width:100%;">
+            <span>Tên Chỉ huy</span>
+            <input type="text" id="prof-name-input" maxlength="24" />
+          </label>
+          <label class="g-field" style="width:100%;">
+            <span>Khẩu hiệu</span>
+            <input type="text" id="prof-bio-input" maxlength="100" />
+          </label>
+          <button class="btn-gold sfx-hover" style="width:100%;" id="btn-save-profile">LƯU HỒ SƠ</button>
+        </aside>
+
+        <div class="profile-main-panel">
+          <div class="profile-tabs">
+            <button class="p-tab active sfx-hover" data-ptab="overview">TỔNG QUAN</button>
+            <button class="p-tab sfx-hover" data-ptab="friends">BẠN BÈ</button>
+          </div>
+
+          <div class="p-tab-pane active" id="ptab-overview">
+            <div class="career-stats-grid">
+              <div class="career-stat-box">
+                <strong id="prof-stat-matches">0</strong>
+                <span>Trận đã đấu</span>
+              </div>
+              <div class="career-stat-box">
+                <strong id="prof-stat-wins">0</strong>
+                <span>Chiến thắng</span>
+              </div>
+              <div class="career-stat-box">
+                <strong id="prof-stat-winrate">0%</strong>
+                <span>Tỉ lệ thắng</span>
+              </div>
+              <div class="career-stat-box">
+                <strong id="prof-stat-bots">0</strong>
+                <span>Bot sở hữu</span>
+              </div>
+            </div>
+
+            <div class="panel-eyebrow" style="margin-top:20px;">BOT TIÊU BIỂU</div>
+            <div class="showcase-bots-grid" id="showcase-bots-grid"></div>
+          </div>
+
+          <div class="p-tab-pane" id="ptab-friends">
+            <div class="friend-add-row">
+              <input type="text" id="prof-friend-id-input" placeholder="Nhập ID Chỉ huy của bạn bè..." />
+              <input type="text" id="prof-friend-name-input" placeholder="Tên gợi nhớ (tuỳ chọn)" style="max-width:190px;" />
+              <button class="btn-cyan sfx-hover" id="btn-prof-add-friend">Kết bạn</button>
+            </div>
+            <div class="friends-manage-list" id="prof-friends-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ============================================================
+       IN-GAME MODALS
+       ============================================================ -->
+
+  <!-- Multi-Tab Settings Modal -->
+  <div class="modal-backdrop hidden" id="settings-modal">
+    <div class="modal-card settings-modal-card">
+      <div class="modal-header">
+        <h3>⚙ CÀI ĐẶT</h3>
+        <button class="modal-close-btn sfx-hover" data-close="settings-modal">✕</button>
+      </div>
+      <div class="settings-layout">
+        <nav class="settings-nav">
+          <button class="s-tab active sfx-hover" data-stab="server">Kết nối Server</button>
+          <button class="s-tab sfx-hover" data-stab="graphics">Đồ họa</button>
+          <button class="s-tab sfx-hover" data-stab="audio">Âm thanh</button>
+          <button class="s-tab sfx-hover" data-stab="contract">Chuẩn Bot</button>
+        </nav>
+
+        <div class="settings-body">
+          <div class="s-pane active" id="stab-server">
+            <label class="g-field">
+              <span>Server API URL (Lobby + Game)</span>
+              <input type="text" id="set-server-url" placeholder="http://127.0.0.1:8000" />
+            </label>
+            <label class="g-field">
+              <span>Spectate Web Client URL</span>
+              <input type="text" id="set-spectate-url" placeholder="http://127.0.0.1:3000" />
+            </label>
+            <div class="settings-status" id="settings-status"></div>
+            <div class="btn-row">
+              <button class="btn-cyan sfx-hover" id="btn-test-server">Kiểm tra kết nối</button>
+              <button class="btn-gold sfx-hover" id="btn-save-settings">Lưu Cài Đặt</button>
+            </div>
+          </div>
+
+          <div class="s-pane" id="stab-graphics">
+            <label class="g-field">
+              <span>Chất lượng đồ họa</span>
+              <select id="gfx-quality">
+                <option value="low">Thấp (tối ưu máy yếu)</option>
+                <option value="medium">Trung bình</option>
+                <option value="high">Cao</option>
+                <option value="ultra">Tối đa</option>
+              </select>
+            </label>
+            <label class="g-field">
+              <span>Hình nền Sảnh Chính</span>
+              <select id="gfx-lobby-bg">
+                <option value="faction">Chiến trường Faction</option>
+                <option value="main">Đồng cỏ (Main)</option>
+                <option value="woods">Rừng xuân (Spring)</option>
+                <option value="desert">Sa mạc (Desert)</option>
+                <option value="savannah">Cobalt</option>
+                <option value="snow">Tuyết trắng (Snow)</option>
+              </select>
+            </label>
+            <div class="toggle-grid">
+              <label class="g-toggle"><input type="checkbox" id="gfx-particles" /> <span>Hiệu ứng hạt lửa nền</span></label>
+              <label class="g-toggle"><input type="checkbox" id="gfx-parallax" /> <span>Parallax theo chuột</span></label>
+              <label class="g-toggle"><input type="checkbox" id="gfx-transitions" /> <span>Hiệu ứng chuyển cảnh</span></label>
+              <label class="g-toggle"><input type="checkbox" id="gfx-blur" /> <span>Kính mờ (Glass Blur)</span></label>
+            </div>
+            <button class="btn-gold sfx-hover" id="btn-save-graphics">Áp dụng Đồ họa</button>
+          </div>
+
+          <div class="s-pane" id="stab-audio">
+            <label class="g-field">
+              <span>Nhạc nền sảnh chờ</span>
+              <select id="set-bgm-track">
+                <option value="menu_music_01">Survev Menu Theme 1</option>
+                <option value="menu_music_02">Survev Menu Theme 2</option>
+              </select>
+            </label>
+            <label class="g-field">
+              <span>Âm lượng Nhạc nền: <strong class="gold-text" id="set-bgm-val">35%</strong></span>
+              <input type="range" id="set-bgm-vol" min="0" max="100" value="35" />
+            </label>
+            <label class="g-field">
+              <span>Âm lượng Hiệu ứng: <strong class="gold-text" id="set-sfx-val">70%</strong></span>
+              <input type="range" id="set-sfx-vol" min="0" max="100" value="70" />
+            </label>
+          </div>
+
+          <div class="s-pane" id="stab-contract">
+            <p class="muted" style="font-size:13px;line-height:1.55;">
+              Mọi bot viết bằng bất kỳ ngôn ngữ nào đều cần tuân thủ chuẩn <strong>botbattle.json v1</strong> (hoặc <code>index.mjs</code> chuẩn Survev) và vượt qua kiểm tra WebSocket Handshake <strong>protocol v1029</strong>.
+            </p>
+            <button class="btn-cyan sfx-hover" id="btn-open-contract">Mở tài liệu BOT_CONTRACT.md</button>
+            <div class="runtime-info" id="runtime-info"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Per-Bot Configuration Modal -->
+  <div class="modal-backdrop hidden" id="bot-config-modal">
+    <div class="modal-card game-modal">
+      <div class="modal-header">
+        <h3 id="bc-title">Cấu hình Bot</h3>
+        <button class="modal-close-btn sfx-hover" data-close="bot-config-modal">✕</button>
+      </div>
+      <div class="form-stack">
+        <div class="two-col">
+          <label class="g-field">
+            <span>Tên hiển thị tùy chỉnh</span>
+            <input type="text" id="bc-display-name" maxlength="24" placeholder="Để trống dùng tên gốc" />
+          </label>
+          <label class="g-field">
+            <span>Ngôn ngữ / Giao thức</span>
+            <input type="text" id="bc-meta-readonly" disabled />
+          </label>
+        </div>
+        <div class="g-field">
+          <span>Màu biểu trưng</span>
+          <div class="color-swatches" id="bc-color-swatches">
+            <button type="button" data-color="#c89b3c" style="background:#c89b3c"></button>
+            <button type="button" data-color="#0ac8b9" style="background:#0ac8b9"></button>
+            <button type="button" data-color="#ef4444" style="background:#ef4444"></button>
+            <button type="button" data-color="#3b82f6" style="background:#3b82f6"></button>
+            <button type="button" data-color="#a855f7" style="background:#a855f7"></button>
+            <button type="button" data-color="#10b981" style="background:#10b981"></button>
+          </div>
+        </div>
+        <div class="two-col">
+          <label class="g-field">
+            <span>Kiểu di chuyển</span>
+            <select id="bc-touch-mode">
+              <option value="inherit">Theo mặc định</option>
+              <option value="wasd">WASD (8 hướng)</option>
+              <option value="touch">Touch 360°</option>
+            </select>
+          </label>
+          <label class="g-field">
+            <span>Tick Hz riêng (trống = mặc định)</span>
+            <input type="number" id="bc-tick-hz" min="5" max="33" placeholder="Mặc định" />
+          </label>
+        </div>
+        <label class="g-field">
+          <span>Tham số CLI bổ sung</span>
+          <input type="text" id="bc-extra-args" placeholder="VD: --hunter sole --verbose" />
+        </label>
+        <details class="guide-drawer">
+          <summary>Thông tin kỹ thuật & đường dẫn</summary>
+          <div class="bot-card-path" id="bc-path-detail" style="margin-top:6px;"></div>
+        </details>
+
+        <div class="modal-actions-spread">
+          <div class="btn-row">
+            <button class="btn-danger sfx-hover" id="btn-bc-delete">Xóa Bot</button>
+            <button class="btn-cyan sfx-hover" id="btn-bc-refresh">Kiểm tra lại</button>
+          </div>
+          <button class="btn-gold sfx-hover" id="btn-bc-save">Lưu cấu hình</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Delete Modal -->
+  <div class="modal-backdrop hidden" id="confirm-delete-modal">
+    <div class="modal-card game-modal compact-modal">
+      <div class="modal-header">
+        <h3>XÁC NHẬN XÓA BOT</h3>
+        <button class="modal-close-btn sfx-hover" data-close="confirm-delete-modal">✕</button>
+      </div>
+      <p id="confirm-delete-text" style="line-height:1.5;">Bạn chắc chắn muốn xóa bot này khỏi kho?</p>
+      <div class="modal-actions">
+        <button class="btn-ghost sfx-hover" data-close="confirm-delete-modal">Hủy</button>
+        <button class="btn-danger sfx-hover" id="btn-confirm-delete-yes">Xóa vĩnh viễn</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Join Room Code Modal -->
+  <div class="modal-backdrop hidden" id="join-code-modal">
+    <div class="modal-card game-modal compact-modal">
+      <div class="modal-header">
+        <h3>NHẬP MÃ PHÒNG</h3>
+        <button class="modal-close-btn sfx-hover" data-close="join-code-modal">✕</button>
+      </div>
+      <p class="muted">Nhập mã 6 ký tự do chủ phòng cung cấp.</p>
+      <input type="text" id="join-code-input" class="code-input-big" placeholder="VD: A7K2M9" maxlength="8" />
+      <div class="modal-actions">
+        <button class="btn-ghost sfx-hover" data-close="join-code-modal">Hủy</button>
+        <button class="btn-cyan sfx-hover" id="btn-join-code">VÀO PHÒNG</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Upgraded Interactive Squad Allocator Modal -->
+  <div class="modal-backdrop hidden" id="bot-picker-modal">
+    <div class="modal-card squad-picker-card">
+      <div class="modal-header">
+        <div>
+          <h3 id="picker-title">SẮP XẾP ĐỘI HÌNH BOT</h3>
+          <p class="muted" id="picker-cap-info" style="margin:4px 0 0;font-size:12px;">Đang chọn: 0 / 60</p>
+        </div>
+        <button class="modal-close-btn sfx-hover" id="btn-close-picker">✕</button>
+      </div>
+
+      <!-- Segmented visual allocation bar -->
+      <div class="squad-ratio-bar" id="picker-ratio-bar"></div>
+
+      <!-- Quick tools row -->
+      <div class="picker-tools-row">
+        <div class="btn-row" id="picker-preset-chips"></div>
+        <div class="btn-row">
+          <button class="btn-ghost-sm sfx-hover" id="btn-picker-even">Chia đều</button>
+          <button class="btn-ghost-sm sfx-hover" id="btn-picker-clear">Xóa hết</button>
+        </div>
+      </div>
+
+      <div class="squad-cards-list" id="picker-list"></div>
+
+      <div class="modal-actions-spread">
+        <button class="prep-chip sfx-hover" id="btn-picker-add-bot">+ Nạp Bot Mới</button>
+        <button class="btn-gold sfx-hover" id="btn-confirm-picker">Xác nhận Đội hình</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Validator Probe Progress Modal -->
+  <div class="modal-backdrop hidden" id="validator-modal">
+    <div class="modal-card game-modal compact-modal">
+      <h3>ĐANG KIỂM ĐỊNH BOT...</h3>
+      <div class="probe-steps" id="probe-steps">
+        <div class="probe-step" data-step="struct">1. Kiểm tra cấu trúc & file hợp đồng</div>
+        <div class="probe-step" data-step="probe">2. Mở máy chủ WebSocket thử nghiệm</div>
+        <div class="probe-step" data-step="handshake">3. Chờ gói JoinMsg (protocol v1029)</div>
+        <div class="probe-step" data-step="token">4. Xác minh JoinToken duy nhất</div>
+        <div class="probe-step" data-step="input">5. Xác nhận phản hồi InputMsg</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Strict Incompatibility Modal -->
+  <div class="modal-backdrop hidden" id="incompatible-modal">
+    <div class="modal-card game-modal incompat-card">
+      <div class="incompat-banner">
+        <div class="incompat-icon">✕</div>
+        <div>
+          <h3>Bot KHÔNG TƯƠNG THÍCH — Đã từ chối nạp</h3>
+          <p id="incompat-path" class="muted"></p>
+        </div>
+      </div>
+      <ul class="incompat-errors" id="incompat-errors"></ul>
+      <pre class="stderr-box hidden" id="incompat-stderr"></pre>
+
+      <details class="guide-drawer" id="incompat-guide">
+        <summary>Gợi ý chuyển đổi để bot tương thích</summary>
+        <p class="muted" id="guide-summary"></p>
+        <ol class="guide-steps" id="guide-steps"></ol>
+        <div class="template-header">
+          <span>Mẫu <code>botbattle.json</code> (v1)</span>
+          <button class="btn-ghost-sm sfx-hover" id="btn-copy-manifest">Sao chép JSON</button>
+        </div>
+        <pre class="code-box" id="guide-manifest"></pre>
+      </details>
+
+      <div class="modal-actions">
+        <button class="btn-ghost sfx-hover" id="btn-guide-open-doc">Mở BOT_CONTRACT.md</button>
+        <button class="btn-gold sfx-hover" id="btn-close-incompat">Đã hiểu</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="sound.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

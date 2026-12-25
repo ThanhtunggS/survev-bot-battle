@@ -1,0 +1,53 @@
+{
+  "name": "survev-bot-battle",
+  "version": "1.0.0",
+  "description": "Esports-style multiplayer bot arena desktop client for Survev Bot Battle",
+  "main": "electron/main.cjs",
+  "author": "Survev Bot Battle",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis",
+    "dist:linux": "electron-builder --linux AppImage",
+    "test": "node test/test_botbattle.mjs"
+  },
+  "devDependencies": {
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.survev.botbattle",
+    "productName": "Survev Bot Battle",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "renderer/**/*",
+      "core/**/*",
+      "BOT_CONTRACT.md",
+      "update_potential.md",
+      "package.json",
+      "LICENSE"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "${productName} Setup ${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "linux": {
+      "target": ["AppImage"],
+      "category": "Game"
+    }
+  }
+}
