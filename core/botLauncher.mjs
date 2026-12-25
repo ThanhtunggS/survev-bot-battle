@@ -62,7 +62,10 @@ export function expandPlaceholders(parts, vars) {
     );
 }
 
-export function buildSpawnSpec(bot, { wsUrl, token, name, factionId = 1, count = 1, runtimeSettings = {} }) {
+export function buildSpawnSpec(
+    bot,
+    { wsUrl, token, name, factionId = 1, count = 1, runtimeSettings = {}, commanderMode = false, botUnitId = "" },
+) {
     const cfg = bot.config || {};
     const effectiveTickHz = cfg.tickHz ?? runtimeSettings.defaultTickHz ?? 25;
     const effectiveTouchMove = cfg.touchMove ?? Boolean(runtimeSettings.defaultTouchMove);
@@ -80,6 +83,8 @@ export function buildSpawnSpec(bot, { wsUrl, token, name, factionId = 1, count =
         BOTBATTLE_PROTOCOL_VERSION: "1029",
         BOTBATTLE_TICK_HZ: String(effectiveTickHz),
         BOTBATTLE_TOUCH_MOVE: effectiveTouchMove ? "1" : "0",
+        BOTBATTLE_COMMANDER: commanderMode ? "1" : "0",
+        BOTBATTLE_UNIT_ID: botUnitId || "",
     };
 
     if (bot.mode === "manifest") {
@@ -162,8 +167,10 @@ export class BotLauncher {
     constructor({ onLog = null, onStatus = null } = {}) {
         this.onLog = onLog;
         this.onStatus = onStatus;
-        this.active = new Map(); // id -> { pid, label, botId, botName, status, child, startedAt, exitCode }
+        this.active = new Map(); // id -> { pid, label, botId, botUnitId, botName, status, child, startedAt, exitCode }
+        this.byUnitId = new Map(); // botUnitId -> entry
         this._stopping = false;
+        this._commanderMode = false;
     }
 
     _log(level, msg) {
@@ -202,9 +209,10 @@ export class BotLauncher {
         return { running, exited, failed, total: items.length, items };
     }
 
-    async launchMatch({ urls = [], tokens = [], botsById = {}, runtimeSettings = {}, staggerMs }) {
+    async launchMatch({ urls = [], tokens = [], botsById = {}, runtimeSettings = {}, staggerMs, battleMode = "normal" }) {
         this.stopAll();
         this._stopping = false;
+        this._commanderMode = battleMode === "commander";
         const effectiveStagger = Math.max(
             30,
             Math.min(500, Math.floor(Number(staggerMs ?? runtimeSettings.launchStaggerMs ?? 120))),
@@ -238,15 +246,26 @@ export class BotLauncher {
                     factionId: tok.factionId,
                     count: 1,
                     runtimeSettings,
+                    commanderMode: this._commanderMode,
+                    botUnitId: tok.botUnitId || "",
                 });
 
                 const child = spawn(spec.cmd, spec.args, {
                     cwd: spec.cwd,
                     env: spec.env,
-                    stdio: ["ignore", "pipe", "pipe"],
+                    stdio: [this._commanderMode ? "pipe" : "ignore", "pipe", "pipe"],
                     detached: process.platform !== "win32",
                     windowsHide: true,
                 });
+
+                if (child.stdin) {
+                    child.stdin.on("error", () => {});
+                    if (this._commanderMode) {
+                        try {
+                            child.stdin.write(`${JSON.stringify({ type: "commander_phase", phase: "deployment" })}\n`);
+                        } catch { /* ignore */ }
+                    }
+                }
 
                 const entryId = `${tok.botSlotId}_${i}_${Date.now()}`;
                 const entry = {
@@ -254,6 +273,7 @@ export class BotLauncher {
                     pid: child.pid || 0,
                     label: tok.label,
                     botId: bot.id,
+                    botUnitId: tok.botUnitId || "",
                     botName: bot.name,
                     factionId: tok.factionId,
                     status: "running",
@@ -262,6 +282,9 @@ export class BotLauncher {
                     child,
                 };
                 this.active.set(entryId, entry);
+                if (entry.botUnitId) {
+                    this.byUnitId.set(entry.botUnitId, entry);
+                }
                 launched++;
 
                 child.stderr?.on("data", (buf) => {
@@ -279,6 +302,9 @@ export class BotLauncher {
                     entry.exitCode = code;
                     if (entry.status !== "failed") {
                         entry.status = code === 0 || this._stopping ? "exited" : "failed";
+                    }
+                    if (entry.botUnitId && this.byUnitId.get(entry.botUnitId) === entry) {
+                        this.byUnitId.delete(entry.botUnitId);
                     }
                     this._emitStatus();
                 });
@@ -299,8 +325,48 @@ export class BotLauncher {
         return { ok: launched > 0, launched, errors };
     }
 
+    sendCommanderOrder({ unitIds = [], order = null } = {}) {
+        if (!order || typeof order !== "object") return { sent: 0 };
+        const line = `${JSON.stringify({ type: "commander_order", ...order })}\n`;
+        let sent = 0;
+        const targets = unitIds === "all"
+            ? [...this.active.values()]
+            : (Array.isArray(unitIds) ? unitIds.map((uid) => this.byUnitId.get(uid)).filter(Boolean) : []);
+        for (const entry of targets) {
+            if (!entry || entry.status !== "running" || !entry.child || entry.child.exitCode !== null || !entry.child.stdin || entry.child.stdin.destroyed) {
+                continue;
+            }
+            try {
+                entry.child.stdin.write(line);
+                sent++;
+            } catch {
+                // ignore broken pipe
+            }
+        }
+        return { sent };
+    }
+
+    sendCommanderPhase(phase) {
+        const cleanPhase = phase === "deployment" ? "deployment" : "combat";
+        const line = `${JSON.stringify({ type: "commander_phase", phase: cleanPhase })}\n`;
+        let sent = 0;
+        for (const entry of this.active.values()) {
+            if (!entry || entry.status !== "running" || !entry.child || entry.child.exitCode !== null || !entry.child.stdin || entry.child.stdin.destroyed) {
+                continue;
+            }
+            try {
+                entry.child.stdin.write(line);
+                sent++;
+            } catch {
+                // ignore broken pipe
+            }
+        }
+        return { sent };
+    }
+
     stopAll() {
         this._stopping = true;
+        this._commanderMode = false;
         let stopped = 0;
         for (const entry of this.active.values()) {
             if (entry.child && entry.child.exitCode === null) {
@@ -312,6 +378,7 @@ export class BotLauncher {
             this._log("info", `Đã gửi lệnh dừng tới ${stopped} tiến trình bot.`);
         }
         this.active.clear();
+        this.byUnitId.clear();
         this._emitStatus();
         return { stopped };
     }

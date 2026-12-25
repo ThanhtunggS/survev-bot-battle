@@ -70,7 +70,43 @@ args = parser.parse_args()
 ### Rust / C++ / Go
 Chỉ cần biên dịch ra binary (`.exe` trên Windows hoặc binary Linux) rồi trỏ `command` trong `botbattle.json` tới `"./my_bot --ws {ws} --token {token} --name {name}"`.
 
-## 4. Xử lý lỗi thường gặp
+## 4. Chuẩn Điều Khiển Commander Mode (`BOT_CONTRACT` v2 — Tùy chọn)
+
+Trong **Commander Mode**, bot vẫn **tương thích 100%** ở pha Dàn Trận 2 phút (server tự đặt vị trí đội hình). Để bot nghe thêm lệnh điều hướng RTS bằng chuột trong giao tranh mà **không cần sửa giao thức Survev v1029**, thêm cờ vào `botbattle.json`:
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "TenBotCommander",
+  "language": "python",
+  "command": "python3 bot.py --ws {ws} --token {token} --name {name}",
+  "commanderControl": "stdin-ndjson-v2",
+  "botRole": "rl"
+}
+```
+
+Khi `BOTBATTLE_COMMANDER=1`, `BotLauncher` mở ống `stdin` và gửi từng dòng JSON (NDJSON):
+- Pha trận: `{"type":"commander_phase","phase":"deployment"|"combat"}`
+- Lệnh chuột: `{"type":"commander_order","orderId":7,"stance":"attack_move"|"force_march"|"hold"|"free","x":480.5,"y":310.0,"radius":10}`
+
+Ví dụ Python đọc lệnh không chặn vòng lặp game (8 dòng):
+```python
+import sys, json, threading
+
+current_order = None
+def listen_commander():
+    global current_order
+    for line in sys.stdin:
+        msg = json.loads(line)
+        if msg.get("type") == "commander_order":
+            current_order = None if msg.get("stance") == "free" else msg
+
+threading.Thread(target=listen_commander, daemon=True).start()
+```
+
+Các bot dùng `survev_bot_core` (`NORL`, `RL3`, `RL4`, `RL5`) được tự động gắn nhãn **`COMMANDER READY`** nhờ lớp middleware tách biệt `commanderOverlay.mjs` (không sửa thuật toán gốc, tắt hoàn toàn khi không ở chế độ Commander).
+
+## 5. Xử lý lỗi thường gặp
 - **Sai phiên bản giao thức:** Cập nhật hằng số `PROTOCOL_VERSION = 1029`.
 - **Sai joinToken:** Đọc đúng tham số `{token}` / `BOTBATTLE_JOIN_TOKEN` thay vì tự sinh token.
 - **Không kết nối tới Probe Server:** Bỏ hardcode `http://127.0.0.1:8000` / `/api/find_game_v2` khi có tham số `--ws`.

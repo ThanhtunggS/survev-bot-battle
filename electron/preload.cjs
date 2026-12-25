@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld("botBattleAPI", {
     saveSettings: (patch) => ipcRenderer.invoke("settings:save", patch),
     testServerHealth: (serverUrl) => ipcRenderer.invoke("server:testHealth", serverUrl),
     launchMatchBots: (payload) => ipcRenderer.invoke("bots:launchMatch", payload),
+    sendCommanderOrder: (payload) => ipcRenderer.invoke("bots:sendCommanderOrder", payload),
+    sendCommanderPhase: (phase) => ipcRenderer.invoke("bots:sendCommanderPhase", phase),
     stopAllBots: () => ipcRenderer.invoke("bots:stopAll"),
     getBotsStatus: () => ipcRenderer.invoke("bots:status"),
     openSpectate: (payload) => ipcRenderer.invoke("spectate:open", payload),

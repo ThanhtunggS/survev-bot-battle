@@ -226,7 +226,16 @@ function registerIpc() {
             tokens: payload?.tokens || [],
             botsById,
             runtimeSettings,
+            battleMode: payload?.battleMode || "normal",
         });
+    });
+
+    ipcMain.handle("bots:sendCommanderOrder", (_evt, payload) => {
+        return launcher.sendCommanderOrder(payload || {});
+    });
+
+    ipcMain.handle("bots:sendCommanderPhase", (_evt, phase) => {
+        return launcher.sendCommanderPhase(phase);
     });
 
     ipcMain.handle("bots:stopAll", () => {

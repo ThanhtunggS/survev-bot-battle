@@ -85,6 +85,8 @@ function normalizeSettings(raw = {}) {
 function normalizeBotRecord(raw) {
     return {
         ...raw,
+        commanderReady: Boolean(raw.commanderReady),
+        commanderProtocol: String(raw.commanderProtocol || ""),
         config: {
             ...DEFAULT_BOT_CONFIG,
             ...(raw.config || {}),
@@ -182,6 +184,8 @@ export class BotRegistry {
             cwd: validationResult.cwd || path.dirname(validationResult.entryFile || resolvedPath),
             env: validationResult.env || {},
             botRole: validationResult.botRole === "norl" ? "norl" : "rl",
+            commanderReady: Boolean(validationResult.commanderReady),
+            commanderProtocol: String(validationResult.commanderProtocol || ""),
             protocolVersion: Number(validationResult.protocolVersion || 1029),
             lastChecks: validationResult.checks || {},
             config: existing ? existing.config : { ...DEFAULT_BOT_CONFIG, extraEnv: {} },

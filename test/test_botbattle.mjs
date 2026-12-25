@@ -21,6 +21,7 @@ async function main() {
             const res = await validateBot(botDir, { timeoutMs: 8000 });
             console.log(`  [${rel}] compatible=${res.compatible} proto=${res.protocolReceived} token=${res.checks.tokenMatched} inputs=${res.inputCount} errs=${JSON.stringify(res.errors)}`);
             assert.equal(res.compatible, true, `${rel} must pass validation: ${res.errors.join("; ")}`);
+            assert.equal(res.commanderReady, true, `${rel} must auto-detect commanderReady=true via survev_bot_core`);
             assert.equal(res.checks.protocolOk, true);
             assert.equal(res.checks.tokenMatched, true);
             assert.ok(res.inputCount >= 1);
@@ -104,7 +105,81 @@ sock.close()
         const pyRes = await validateBot(pyDir, { timeoutMs: 8000 });
         console.log(`  [PythonBot] compatible=${pyRes.compatible} lang=${pyRes.language} inputs=${pyRes.inputCount} errs=${JSON.stringify(pyRes.errors)}`);
         assert.equal(pyRes.compatible, true, `Python bot must pass: ${pyRes.errors.join("; ")}`);
+        assert.equal(pyRes.commanderReady, false, "v1 Python bot without commanderControl must report commanderReady=false");
         assert.equal(pyRes.language, "python");
+
+        console.log("=== 2b. v2 Manifest Bot (stdin-ndjson-v2) commanderReady + live stdin order delivery ===");
+        const v2Dir = path.join(tmpDir, "py_bot_v2");
+        fs.mkdirSync(v2Dir, { recursive: true });
+        const orderLog = path.join(tmpDir, "v2_orders.log");
+        fs.writeFileSync(
+            path.join(v2Dir, "bot.py"),
+            `import argparse, base64, json, os, socket, struct, sys, threading, time
+from urllib.parse import urlparse
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--ws", required=True)
+parser.add_argument("--token", required=True)
+parser.add_argument("--name", default="PyBotV2")
+args = parser.parse_args()
+
+def read_orders():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        with open(${JSON.stringify(orderLog)}, "a") as f:
+            f.write(line + "\\n")
+
+if os.environ.get("BOTBATTLE_COMMANDER") == "1":
+    threading.Thread(target=read_orders, daemon=True).start()
+
+u = urlparse(args.ws)
+sock = socket.create_connection((u.hostname, u.port), timeout=5)
+key = base64.b64encode(os.urandom(16)).decode()
+sock.sendall((
+    f"GET {u.path or '/'} HTTP/1.1\\r\\nHost: {u.hostname}:{u.port}\\r\\n"
+    f"Upgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: {key}\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n"
+).encode())
+resp = b""
+while b"\\r\\n\\r\\n" not in resp:
+    resp += sock.recv(1024)
+
+def send_bin(data: bytes):
+    mask = os.urandom(4)
+    n = len(data)
+    hdr = bytes([0x82, 0x80 | n]) if n < 126 else bytes([0x82, 0x80 | 126]) + struct.pack("!H", n)
+    sock.sendall(hdr + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(data)))
+
+join_payload = bytearray([1]) + struct.pack("<I", 1029) + args.token.encode("ascii") + b"\\x00" + args.name.encode("ascii")[:16].ljust(16, b"\\x00") + b"\\x00" * 16
+send_bin(bytes(join_payload))
+sock.settimeout(1.5)
+try:
+    sock.recv(4096)
+except Exception:
+    pass
+send_bin(bytes([3, 1, 0x02, 0x80, 0x80, 0x10, 0x00, 0x00]))
+time.sleep(1.2)
+sock.close()
+`,
+            "utf8",
+        );
+        fs.writeFileSync(
+            path.join(v2Dir, "botbattle.json"),
+            JSON.stringify({
+                schemaVersion: 1,
+                name: "PythonCommanderV2",
+                language: "python",
+                command: "python3 bot.py --ws {ws} --token {token} --name {name}",
+                commanderControl: "stdin-ndjson-v2",
+                botRole: "rl",
+            }),
+            "utf8",
+        );
+        const v2Res = await validateBot(v2Dir, { timeoutMs: 8000 });
+        assert.equal(v2Res.compatible, true, `v2 Python bot must pass: ${v2Res.errors.join("; ")}`);
+        assert.equal(v2Res.commanderReady, true, "v2 manifest bot must have commanderReady=true");
+        assert.equal(v2Res.commanderProtocol, "stdin-ndjson-v2");
 
         console.log("=== 3. Strict Rejection of Incompatible Bot ===");
         const badDir = path.join(tmpDir, "bad_bot");
@@ -171,6 +246,31 @@ sock.close()
         await probe.stop();
         assert.ok(stopped.stopped >= 0);
         assert.equal(launcher.getStatus().total, 0);
+
+        console.log("=== 6. BotLauncher Commander stdin order delivery ===");
+        const v2Saved = reg.addOrUpdateBot(v2Res);
+        assert.equal(v2Saved.ok, true);
+        const probe2 = await startProbeServer({ expectedToken: "tok_cmd_v2", timeoutMs: 6000 });
+        const launchedV2 = await launcher.launchMatch({
+            urls: [probe2.wsUrl],
+            tokens: [{ joinToken: "tok_cmd_v2", botUnitId: "u_cmd_1", botSlotId: v2Saved.bot.id, label: "PyV2_1", factionId: 1 }],
+            botsById: reg.getBotsMap(),
+            battleMode: "commander",
+        });
+        assert.equal(launchedV2.ok, true);
+        await new Promise((r) => setTimeout(r, 250));
+        const sent = launcher.sendCommanderOrder({
+            unitIds: ["u_cmd_1"],
+            order: { orderId: 9, stance: "force_march", x: 420, y: 510, radius: 10 },
+        });
+        assert.equal(sent.sent, 1, "Must deliver commander order over stdin pipe");
+        await new Promise((r) => setTimeout(r, 400));
+        launcher.stopAll();
+        await probe2.stop();
+        const logged = fs.existsSync(orderLog) ? fs.readFileSync(orderLog, "utf8") : "";
+        assert.ok(logged.includes("commander_phase"), "v2 bot must receive commander_phase");
+        assert.ok(logged.includes("force_march") && logged.includes("420"), "v2 bot must receive force_march order");
+        console.log("  [stdin NDJSON] Received commander_phase + force_march order OK");
 
         console.log("ALL SURVEV BOT BATTLE TESTS PASSED!");
     } finally {

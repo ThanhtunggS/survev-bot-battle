@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bladeGold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff3c4"/>
+      <stop offset="55%" stop-color="#fae39c"/>
+      <stop offset="100%" stop-color="#c89b3c"/>
+    </linearGradient>
+    <linearGradient id="bladeSteel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="65%" stop-color="#dce7f5"/>
+      <stop offset="100%" stop-color="#94a8c4"/>
+    </linearGradient>
+  </defs>
+  <!-- Left-to-right blade -->
+  <path d="M12 10L20 12L46 38L41 43L15 17L12 10Z" fill="url(#bladeSteel)" stroke="#0b1220" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M16 14L43 41" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round" opacity="0.7"/>
+  <rect x="38" y="39" width="12" height="4.5" rx="2" transform="rotate(-45 44 41)" fill="url(#bladeGold)" stroke="#0b1220" stroke-width="1.5"/>
+  <path d="M46 46L53 53" stroke="url(#bladeGold)" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="53.5" cy="53.5" r="3" fill="#fae39c" stroke="#0b1220" stroke-width="1.5"/>
+
+  <!-- Right-to-left blade -->
+  <path d="M52 10L44 12L18 38L23 43L49 17L52 10Z" fill="url(#bladeSteel)" stroke="#0b1220" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M48 14L21 41" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round" opacity="0.7"/>
+  <rect x="14" y="39" width="12" height="4.5" rx="2" transform="rotate(45 20 41)" fill="url(#bladeGold)" stroke="#0b1220" stroke-width="1.5"/>
+  <path d="M18 46L11 53" stroke="url(#bladeGold)" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="10.5" cy="53.5" r="3" fill="#fae39c" stroke="#0b1220" stroke-width="1.5"/>
+</svg>

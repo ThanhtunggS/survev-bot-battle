@@ -133,6 +133,8 @@ export async function validateBot(inputPath, opts = {}) {
         cwd: "",
         env: {},
         botRole: "rl",
+        commanderReady: false,
+        commanderProtocol: "",
         checks,
         stderrTail: "",
         protocolReceived: null,
@@ -235,6 +237,10 @@ export async function validateBot(inputPath, opts = {}) {
         base.cwd = manifest.cwd ? path.resolve(rootDir, manifest.cwd) : rootDir;
         base.env = manifest.env && typeof manifest.env === "object" ? manifest.env : {};
         base.botRole = manifest.botRole === "norl" ? "norl" : "rl";
+        if (manifest.commanderControl === "stdin-ndjson-v2" || manifest.commanderReady === true) {
+            base.commanderReady = true;
+            base.commanderProtocol = "stdin-ndjson-v2";
+        }
 
         const bin = cmdParts[0];
         const binAbs = path.resolve(base.cwd, bin);
@@ -272,6 +278,22 @@ export async function validateBot(inputPath, opts = {}) {
             );
         }
         checks.contractDetected = true;
+        // Detect Commander Mode support via shared surv_bot_core runtime (non-invasive CommanderOverlay)
+        try {
+            const wsClientShim = path.join(base.cwd, "wsBotClient.mjs");
+            const shimSrc = fs.existsSync(wsClientShim) ? fs.readFileSync(wsClientShim, "utf8") : "";
+            const combined = `${src}\n${shimSrc}`;
+            if (
+                combined.includes("survev_bot_core")
+                || combined.includes("commanderOverlay")
+                || combined.includes("BOTBATTLE_COMMANDER")
+            ) {
+                base.commanderReady = true;
+                base.commanderProtocol = "survev_bot_core_v2";
+            }
+        } catch {
+            // ignore
+        }
         const nodeBin = resolveNodeExecutable();
         if (!commandExists(nodeBin)) {
             return failResult(base, ["Không tìm thấy Node.js runtime (khuyến nghị Node 22)."], "invalid_manifest", "javascript");
