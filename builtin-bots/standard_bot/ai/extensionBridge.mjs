@@ -202,6 +202,17 @@ export class ExtensionBrainBridge {
         this.gameMock = {
             initialized: true,
             pings: [this.latencyMs],
+            m_input: this.inputMock,
+            m_camera: this.cameraMock,
+            m_map: this.mapMock,
+            m_playerBarn: this.playerBarnMock,
+            m_lootBarn: this.lootBarnMock,
+            m_gas: this.gasMock,
+            m_projectileBarn: this.projectileBarnMock,
+            m_bulletBarn: this.bulletBarnMock,
+            m_airdropBarn: this.airdropBarnMock,
+            m_emoteBarn: this.emoteBarnMock,
+            m_activePlayer: null,
         };
 
         const sg = this.brain.SURVEV_GLOBAL;
@@ -433,7 +444,9 @@ export class ExtensionBrainBridge {
         const wrappedPlayers = [];
         const selfWrapped = this._wrapPlayer(self, true);
         selfWrapped.__isGhost = false;
+        selfWrapped.active = true;
         wrappedPlayers.push(selfWrapped);
+        this.gameMock.m_activePlayer = selfWrapped;
         this.brain.SURVEV_GLOBAL.activePlayer = selfWrapped;
 
         for (let i = 0; i < world.players.length; i++) {

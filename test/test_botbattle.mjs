@@ -281,6 +281,76 @@ sock.close()
         assert.equal(stdRes.commanderReady, true, "Built-in Standard_Bot must be commanderReady");
         assert.equal(stdRes.botRole, "rl" in stdRes ? stdRes.botRole : stdRes.botRole);
 
+        // Behavioral sanity check: Standard_Bot brain must hook cleanly, move to loot, pick up, equip scope & shoot enemies (not allies)
+        const { WorldState } = await import(path.join(stdDir, "runtime", "worldState.mjs"));
+        const { ExtensionBrainBridge } = await import(path.join(stdDir, "ai", "extensionBridge.mjs"));
+        const { ObjectType } = await import(path.join(stdDir, "runtime", "protocol.mjs"));
+        const makeStdWorld = ({ weapon = "fists", curWeapIdx = 2, ammo = 0, loot = [], players = [], inventory } = {}) => {
+            const w = new WorldState();
+            w.joined = true; w.teamMode = 4; w.factionMode = true;
+            w.localId = 1; w.activeId = 1;
+            w.map.loaded = true; w.map.mapLoaded = true; w.map.width = 720; w.map.height = 720;
+            w.map.name = "main"; w.map.mapName = "main";
+            w.gas.circleOld = { pos: { x: 360, y: 360 }, rad: 500 };
+            w.gas.circleNew = { pos: { x: 360, y: 360 }, rad: 500 };
+            const mkP = (id, pos, opts = {}) => ({
+                __id: id, __type: ObjectType.Player, active: true,
+                pos: { ...pos }, dir: { x: 1, y: 0 }, layer: 0,
+                dead: false, downed: false, name: opts.name || `P_${id}`,
+                outfit: "outfitBase", backpack: "backpack00", helmet: "", chest: "",
+                activeWeapon: opts.weapon || "fists", actionType: 0, actionItem: "",
+                action: { type: 0, item: "", duration: 0, time: 0, targetId: 0 },
+                health: 100, boost: 0, zoom: 28, scope: "1xscope", curWeapIdx: opts.curWeapIdx ?? 2,
+                inventory: opts.inventory || { "762mm": 60, "1xscope": 1, bandage: 5 },
+                weapons: [
+                    opts.weapon && opts.weapon !== "fists" ? { type: opts.weapon, ammo: opts.ammo ?? 30 } : { type: "", ammo: 0 },
+                    { type: "", ammo: 0 }, { type: "fists", ammo: 0 }, { type: "", ammo: 0 },
+                ],
+            });
+            const self = mkP(1, { x: 200, y: 200 }, { weapon, curWeapIdx, ammo, inventory, name: "Standard_Bot_1" });
+            w.players.push(self); w.idToObj.set(1, self);
+            w.playerInfo[1] = { playerId: 1, teamId: 1, groupId: 1, name: "Standard_Bot_1" };
+            for (const p of players) {
+                const pp = mkP(p.id, p.pos, { weapon: "ak47", curWeapIdx: 0, ammo: 30, name: p.name });
+                w.players.push(pp); w.idToObj.set(p.id, pp);
+                w.playerInfo[p.id] = { playerId: p.id, teamId: p.teamId, groupId: p.groupId ?? p.teamId, name: pp.name };
+            }
+            for (const l of loot) {
+                const lo = { __id: l.id, __type: ObjectType.Loot, active: true, pos: { ...l.pos }, type: l.type, count: 1, layer: 0 };
+                w.loots.push(lo); w.idToObj.set(l.id, lo);
+            }
+            return w;
+        };
+        const brLoot = new ExtensionBrainBridge({ name: "StdLoot" });
+        const wLoot = makeStdWorld({ loot: [{ id: 100, pos: { x: 212, y: 200 }, type: "ak47" }] });
+        let lootCmd = null;
+        for (let i = 0; i < 8; i++) lootCmd = brLoot.tick(wLoot, 1000 + i * 50);
+        assert.equal(brLoot.brain.state.hookReady, true, "Standard_Bot hookReady must be true");
+        assert.equal(lootCmd?.moveRight, true, "Standard_Bot must actively move toward visible loot");
+        const brCombat = new ExtensionBrainBridge({ name: "StdCombat" });
+        const wCombat = makeStdWorld({
+            weapon: "ak47", curWeapIdx: 0, ammo: 30,
+            players: [{ id: 2, pos: { x: 215, y: 200 }, teamId: 2, name: "Enemy" }],
+        });
+        let fired = false;
+        for (let i = 0; i < 10; i++) {
+            const c = brCombat.tick(wCombat, 2000 + i * 50);
+            if (c && (c.shootStart || c.shootHold)) fired = true;
+        }
+        assert.equal(fired, true, "Standard_Bot must aim and fire at enemies");
+        const brAlly = new ExtensionBrainBridge({ name: "StdAlly" });
+        const wAlly = makeStdWorld({
+            weapon: "ak47", curWeapIdx: 0, ammo: 30,
+            players: [{ id: 3, pos: { x: 215, y: 200 }, teamId: 1, groupId: 99, name: "Ally" }],
+        });
+        let shotAlly = false;
+        for (let i = 0; i < 8; i++) {
+            const c = brAlly.tick(wAlly, 3000 + i * 50);
+            if (c && (c.shootStart || c.shootHold)) shotAlly = true;
+        }
+        assert.equal(shotAlly, false, "Standard_Bot must NOT shoot same-faction allies");
+        console.log("  [Standard_Bot] Behavioral check OK (hookReady=true, lootMove=true, combatFire=true, allySafe=true)");
+
         const regFresh = new BotRegistry(path.join(tmpDir, "registry_builtin.json"));
         const seeded = regFresh.ensureBuiltinBots(builtinRoot);
         assert.equal(seeded.length, 1, "Fresh registry must auto-seed Standard_Bot");

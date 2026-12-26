@@ -5680,6 +5680,10 @@ function pulseFireButton(held, forceShootStart = false) {
   inp.mouseButtons[0] = !!held;
 }
 function tapKey(keyCode, durationMs = 45) {
+  if (typeof SURVEV_GLOBAL.onServerTapKey === 'function') {
+    SURVEV_GLOBAL.onServerTapKey(keyCode);
+    return;
+  }
   const inp = SURVEV_GLOBAL.input;
   if (!inp || !inp.keys) return;
   inp.keys[keyCode] = true;
@@ -8490,6 +8494,11 @@ function aiUseBestScope(sense, now = performance.now()) {
     }
   }
   if (!best || best === sense.scope) return false;
+
+  if (typeof SURVEV_GLOBAL.onServerUseItem === 'function') {
+    aiLastActionTimes.scope = now;
+    return !!SURVEV_GLOBAL.onServerUseItem(best);
+  }
 
   if (typeof document !== 'undefined') {
     const el = document.getElementById(`ui-scope-${best}`);
