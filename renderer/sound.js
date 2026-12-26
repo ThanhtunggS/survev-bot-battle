@@ -285,6 +285,21 @@
         playWhoosh();
         playTone({ freqStart: 130, freqEnd: 52, duration: 0.55, type: "sawtooth", gain: 0.2 });
         setTimeout(() => playTone({ freqStart: 523.25, freqEnd: 523.25, duration: 0.48, type: "triangle", gain: 0.14 }), 140);
+      } else if (name === "victory") {
+        playClip("victory");
+        playTone({ freqStart: 523.25, freqEnd: 523.25, duration: 0.42, type: "triangle", gain: 0.14 });
+        setTimeout(() => playTone({ freqStart: 659.25, freqEnd: 659.25, duration: 0.45, type: "triangle", gain: 0.14 }), 120);
+        setTimeout(() => playTone({ freqStart: 783.99, freqEnd: 783.99, duration: 0.65, type: "sine", gain: 0.16 }), 240);
+        setTimeout(() => playTone({ freqStart: 1046.5, freqEnd: 1046.5, duration: 0.9, type: "triangle", gain: 0.14 }), 380);
+      } else if (name === "defeat") {
+        playTone({ freqStart: 196, freqEnd: 146.83, duration: 0.55, type: "sawtooth", gain: 0.15 });
+        playTone({ freqStart: 98, freqEnd: 65.41, duration: 0.95, type: "triangle", gain: 0.2 });
+        setTimeout(() => {
+          playTone({ freqStart: 164.81, freqEnd: 130.81, duration: 0.65, type: "sawtooth", gain: 0.13 });
+        }, 260);
+        setTimeout(() => {
+          playTone({ freqStart: 110, freqEnd: 55, duration: 1.2, type: "triangle", gain: 0.2 });
+        }, 560);
       } else if (SFX_CLIPS[name]) {
         playClip(name);
       }

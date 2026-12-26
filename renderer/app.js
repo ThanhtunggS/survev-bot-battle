@@ -57,7 +57,7 @@ const state = {
   party: null,
   room: null,
   friendsTab: "friends",
-  queueMode: "ranked_commander",
+  queueMode: "ranked_war_general",
   createFactionCount: 2,
   createMap: "main",
   createMapSize: "large",
@@ -427,13 +427,15 @@ function connectPresenceSocket() {
       case "party_invite": {
         const modeLbl = msg.queueMode === "casual_normal"
           ? "Normal Battle"
-          : msg.queueMode === "casual_commander"
-            ? "Đấu Thường Commander"
-            : "Đấu Hạng Commander";
+          : msg.queueMode === "casual_war_general"
+            ? "Đấu Thường War General"
+            : msg.queueMode === "casual_commander"
+              ? "Đấu Thường Commander"
+              : "Đấu Hạng War General";
         showInviteBanner("Lời mời tổ đội", `Từ ${msg.from?.name || "Chỉ huy"} · ${modeLbl}`, {
           kind: "party",
           partyId: msg.partyId,
-          queueMode: msg.queueMode || "ranked_commander",
+          queueMode: msg.queueMode || "ranked_war_general",
           from: msg.from,
         });
         break;
@@ -561,7 +563,8 @@ function connectPresenceSocket() {
         state.draftRoomCode = "";
         if (msg.room) state.room = msg.room;
         sfx.play("start");
-        const isCmd = msg.battleMode === "commander" || state.room?.battleMode === "commander";
+        const bMode = msg.battleMode || state.room?.battleMode || "normal";
+        const isTactical = bMode === "commander" || bMode === "war_general";
         if (state.room) {
           navigateTo("commander-battle");
           const palette = {};
@@ -574,7 +577,12 @@ function connectPresenceSocket() {
             myId: state.settings.commanderId,
             gameId: msg.gameId || "",
             botsPalette: palette,
-            viewOnly: !isCmd,
+            viewOnly: !isTactical,
+            generalToken: msg.generalToken || null,
+            wsUrl: msg.urls?.[0] || "",
+            embedBaseUrl: state.settings.spectateBaseUrl || state.settings.serverUrl,
+            commanderName: state.settings.commanderName || "Chỉ huy",
+            keybinds: state.settings.keybinds || null,
           });
         }
         appendChatLine(`Khai chiến! Đang phóng ${msg.tokens.length} bot cục bộ...`, true);
@@ -582,7 +590,7 @@ function connectPresenceSocket() {
           const launchRes = await api.launchMatchBots({
             urls: msg.urls,
             tokens: msg.tokens,
-            battleMode: isCmd ? "commander" : "normal",
+            battleMode: isTactical ? "commander" : "normal",
           });
           if (!launchRes.ok && launchRes.errors?.length) toast(launchRes.errors[0], "err");
           else {
@@ -621,12 +629,12 @@ function connectPresenceSocket() {
           renderMatchOverlay();
         }
         break;
-      case "match_over":
-        sfx.play("victory");
+      case "match_over": {
         await api.stopAllBots();
+        const me = getMyCommander();
+        const won = Boolean(me && me.factionId === msg.winningTeamId);
+        sfx.play(won ? "victory" : "defeat");
         if (state.room) {
-          const me = getMyCommander();
-          const won = Boolean(me && me.factionId === msg.winningTeamId);
           await api.recordMatchResult({ won });
           await reloadRegistry();
           state.room.status = "finished";
@@ -634,16 +642,24 @@ function connectPresenceSocket() {
             ...(state.room.match || {}),
             over: true,
             winningTeamId: msg.winningTeamId,
+            endReason: msg.endReason || "",
+            fallenGeneralFactionId: msg.fallenGeneralFactionId || 0,
             factionStats: msg.factionStats || [],
           };
+          const meta = {
+            myFactionId: me?.factionId || 0,
+            endReason: msg.endReason || "",
+            fallenGeneralFactionId: msg.fallenGeneralFactionId || 0,
+          };
           if (state.screen === "commander-battle" && window.CommanderMap) {
-            window.CommanderMap.showVictory(state.room, msg.winningTeamId, msg.factionStats || []);
+            window.CommanderMap.showVictory(state.room, msg.winningTeamId, msg.factionStats || [], meta);
           } else {
             renderRoom();
             renderVictoryModal();
           }
         }
         break;
+      }
       case "kicked":
         toast("Bạn đã bị chủ phòng mời ra.", "err");
         state.room = null;
@@ -787,15 +803,18 @@ function updateMatchmakingHeader() {
   const eb = $("ranked-eyebrow");
   const ttl = $("ranked-title");
   if (!eb || !ttl) return;
-  if (state.queueMode === "casual_commander") {
+  if (state.queueMode === "casual_war_general") {
+    eb.textContent = "ĐẤU THƯỜNG · 60 BOT + CHỦ TƯỚNG";
+    ttl.textContent = "WAR GENERAL";
+  } else if (state.queueMode === "casual_commander") {
     eb.textContent = "ĐẤU THƯỜNG · 60 VS 60 RTS";
     ttl.textContent = "COMMANDER";
   } else if (state.queueMode === "casual_normal") {
     eb.textContent = "ĐẤU THƯỜNG · AUTO AI 60 VS 60";
     ttl.textContent = "NORMAL BATTLE";
   } else {
-    eb.textContent = "CHẾ ĐỘ CHÍNH THỨC · 60 VS 60 RTS";
-    ttl.textContent = "ĐẤU HẠNG — COMMANDER";
+    eb.textContent = "CHẾ ĐỘ CHÍNH THỨC · 60 BOT + CHỦ TƯỚNG";
+    ttl.textContent = "ĐẤU HẠNG — WAR GENERAL";
   }
 }
 
@@ -1192,9 +1211,11 @@ function openMatchCheck(msg) {
   sfx.play("matchFound");
   const modeLbl = msg.queueMode === "casual_normal"
     ? "NORMAL BATTLE · 60 VS 60"
-    : msg.queueMode === "casual_commander"
-      ? "ĐẤU THƯỜNG — COMMANDER"
-      : "ĐẤU HẠNG — COMMANDER";
+    : msg.queueMode === "casual_war_general"
+      ? "ĐẤU THƯỜNG — WAR GENERAL"
+      : msg.queueMode === "casual_commander"
+        ? "ĐẤU THƯỜNG — COMMANDER"
+        : "ĐẤU HẠNG — WAR GENERAL";
   state.matchCheck = {
     checkId: msg.checkId,
     expiresAt: msg.expiresAt || (Date.now() + 10000),
@@ -1763,9 +1784,25 @@ function renderMatchOverlay() {
 
 function renderVictoryModal() {
   if (!state.room?.match) return;
-  const winner = state.room.factions.find((f) => f.id === state.room.match.winningTeamId);
+  const me = getMyCommander();
+  const winId = state.room.match.winningTeamId;
+  const isWin = Boolean(me && winId && me.factionId === winId);
+  const isLoss = Boolean(me && winId && me.factionId !== winId);
+  const winner = state.room.factions.find((f) => f.id === winId);
+  const card = $("victory-card");
+  if (card) {
+    card.classList.remove("outcome-victory", "outcome-defeat");
+    void card.offsetWidth;
+    card.classList.add(isLoss ? "outcome-defeat" : "outcome-victory");
+  }
+  $("victory-eyebrow").textContent = isLoss ? "THẤT BẠI" : (isWin ? "CHIẾN THẮNG" : "TRẬN ĐẤU KẾT THÚC");
   $("victory-faction-name").textContent = winner ? `${winner.name} CHIẾN THẮNG!` : "TRẬN ĐẤU KẾT THÚC";
   $("victory-faction-name").style.color = winner ? winner.color : "#fae39c";
+  if ($("victory-subtitle")) {
+    $("victory-subtitle").textContent = state.room.match.endReason === "general_fallen"
+      ? (isWin ? "ĐÃ TRẢM CHỦ TƯỚNG ĐỐI PHƯƠNG!" : "CHỦ TƯỚNG ĐÃ TỬ TRẬN!")
+      : "";
+  }
   const statsByTeam = new Map((state.room.match.factionStats || []).map((s) => [s.teamId, s]));
   $("victory-table").innerHTML = state.room.factions.map((f) => {
     const st = statsByTeam.get(f.id) || { alive: 0, total: f.usedBots, kills: 0 };
@@ -2348,16 +2385,118 @@ function bindEvents() {
   $("btn-test-server").addEventListener("click", saveAndTestServer);
   $("btn-open-contract").addEventListener("click", () => api.openContractDoc());
 
+  // Keybinds Settings Tab (Survev-faithful + BotBattle War General overrides)
+  const KB_DEFAULTS = {
+    MoveUp: { type: 1, code: 87 }, MoveDown: { type: 1, code: 83 }, MoveLeft: { type: 1, code: 65 }, MoveRight: { type: 1, code: 68 },
+    Fire: { type: 2, code: 0 }, Reload: { type: 1, code: 82 }, Interact: { type: 1, code: 70 }, Cancel: { type: 1, code: 88 },
+    EquipPrimary: { type: 1, code: 49 }, EquipSecondary: { type: 1, code: 50 }, EquipMelee: { type: 1, code: 51 }, EquipThrowable: { type: 1, code: 52 },
+    EquipLastWeap: { type: 1, code: 81 }, StowWeapons: { type: 1, code: 69 }, SwapWeapSlots: { type: 1, code: 84 },
+    EquipNextWeap: { type: 3, code: 1 }, EquipPrevWeap: { type: 3, code: -1 },
+    UseBandage: { type: 1, code: 55 }, UseHealthKit: { type: 1, code: 56 }, UseSoda: { type: 1, code: 57 }, UsePainkiller: { type: 1, code: 48 },
+    CommandMenu: { type: 2, code: 2 }, TacticalMap: { type: 1, code: 71 }, EmoteMenu: { type: 1, code: 67 },
+  };
+  const KB_GROUPS = [
+    { title: "Chỉ huy & Bản đồ (BotBattle)", items: [["CommandMenu", "Menu Điều Phối Quân (5 Lệnh)"], ["TacticalMap", "Bản Đồ Chiến Thuật RTS"], ["EmoteMenu", "Biểu Cảm (Emote)"]] },
+    { title: "Di chuyển", items: [["MoveUp", "Đi Lên"], ["MoveDown", "Đi Xuống"], ["MoveLeft", "Đi Trái"], ["MoveRight", "Đi Phải"]] },
+    { title: "Chiến đấu", items: [["Fire", "Bắn"], ["Reload", "Nạp Đạn"], ["Interact", "Tương Tác / Nhặt / Cứu"], ["Cancel", "Hủy Dùng Đồ"]] },
+    { title: "Vũ khí", items: [["EquipPrimary", "Vũ khí 1"], ["EquipSecondary", "Vũ khí 2"], ["EquipMelee", "Cận chiến"], ["EquipThrowable", "Lựu đạn"], ["EquipLastWeap", "Súng trước đó"], ["SwapWeapSlots", "Đảo ô súng"], ["StowWeapons", "Cất vũ khí"], ["EquipNextWeap", "Súng kế tiếp"], ["EquipPrevWeap", "Súng lùi lại"]] },
+    { title: "Dược phẩm", items: [["UseBandage", "Băng gạc"], ["UseHealthKit", "Túi cứu thương"], ["UseSoda", "Nước ngọt"], ["UsePainkiller", "Thuốc giảm đau"]] },
+  ];
+  const formatKbVal = (val) => {
+    if (!val || !val.type) return "Chưa gán";
+    if (val.type === 2) return val.code === 0 ? "Chuột Trái" : val.code === 2 ? "Chuột Phải" : val.code === 1 ? "Chuột Giữa" : `Chuột ${val.code}`;
+    if (val.type === 3) return val.code > 0 ? "Cuộn Xuống" : "Cuộn Lên";
+    const c = Number(val.code);
+    if (c >= 65 && c <= 90) return String.fromCharCode(c);
+    if (c >= 48 && c <= 57) return String.fromCharCode(c);
+    const special = { 32: "Space", 16: "Shift", 17: "Ctrl", 18: "Alt", 9: "Tab", 13: "Enter", 27: "Esc" };
+    return special[c] || `Key ${c}`;
+  };
+  let draftKeybinds = { ...KB_DEFAULTS, ...(state.settings.keybinds || {}) };
+  let listeningKbKey = null;
+  const finishKbCapture = (newVal) => {
+    if (!listeningKbKey) return;
+    if (newVal) {
+      for (const k of Object.keys(draftKeybinds)) {
+        const cur = draftKeybinds[k];
+        if (k !== listeningKbKey && cur && cur.type === newVal.type && Number(cur.code) === Number(newVal.code)) {
+          draftKeybinds[k] = null;
+        }
+      }
+      draftKeybinds[listeningKbKey] = newVal;
+    }
+    listeningKbKey = null;
+    $("kb-capture-hint")?.classList.add("hidden");
+    renderKeybindsSettings();
+  };
+  const renderKeybindsSettings = () => {
+    const list = $("keybinds-list");
+    if (!list) return;
+    list.innerHTML = KB_GROUPS.map((g) => `
+      <div class="kb-group-title">${g.title}</div>
+      ${g.items.map(([k, lbl]) => `
+        <div class="kb-row">
+          <span>${lbl}</span>
+          <button type="button" class="kb-bind-btn${listeningKbKey === k ? " listening" : ""}" data-kb="${k}">${listeningKbKey === k ? "Đang chờ..." : formatKbVal(draftKeybinds[k])}</button>
+        </div>
+      `).join("")}
+    `).join("");
+    list.querySelectorAll(".kb-bind-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        listeningKbKey = btn.dataset.kb;
+        $("kb-capture-hint")?.classList.remove("hidden");
+        renderKeybindsSettings();
+      });
+    });
+  };
+  window.addEventListener("keydown", (e) => {
+    if (!listeningKbKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") { listeningKbKey = null; $("kb-capture-hint")?.classList.add("hidden"); renderKeybindsSettings(); return; }
+    finishKbCapture({ type: 1, code: e.keyCode });
+  }, true);
+  window.addEventListener("mousedown", (e) => {
+    if (!listeningKbKey) return;
+    if (e.target?.closest?.(".kb-bind-btn")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    finishKbCapture({ type: 2, code: e.button });
+  }, true);
+  window.addEventListener("wheel", (e) => {
+    if (!listeningKbKey) return;
+    e.preventDefault();
+    finishKbCapture({ type: 3, code: e.deltaY > 0 ? 1 : -1 });
+  }, { passive: false, capture: true });
+  document.querySelector('[data-stab="keybinds"]')?.addEventListener("click", () => {
+    draftKeybinds = { ...KB_DEFAULTS, ...(state.settings.keybinds || {}) };
+    renderKeybindsSettings();
+  });
+  $("btn-reset-keybinds")?.addEventListener("click", () => {
+    draftKeybinds = { ...KB_DEFAULTS };
+    listeningKbKey = null;
+    $("kb-capture-hint")?.classList.add("hidden");
+    renderKeybindsSettings();
+    toast("Đã khôi phục phím tắt mặc định!", "");
+  });
+  $("btn-save-keybinds")?.addEventListener("click", async () => {
+    state.settings = await api.saveSettings({ keybinds: draftKeybinds });
+    window.CommanderMap?.applyKeybinds(state.settings.keybinds);
+    toast("Đã lưu & đồng bộ Phím tắt!", "ok");
+  });
+
   // Home navigation
   $("home-profile-btn").addEventListener("click", () => openProfileFrom("home"));
   $("btn-home-custom").addEventListener("click", () => navigateTo("casual-modes"));
-  $("btn-home-ranked").addEventListener("click", () => openMatchmakingMode("ranked_commander"));
+  $("btn-home-ranked").addEventListener("click", () => openMatchmakingMode("ranked_war_general"));
 
   // Casual modes selector
   $("btn-modes-back").addEventListener("click", () => navigateTo("home"));
   $("btn-modes-bot-settings").addEventListener("click", () => openBotStudioFrom("casual-modes"));
   $("btn-modes-audio").addEventListener("click", () => { sfx.toggleMute(); syncAudioUI(); });
   $("btn-modes-settings").addEventListener("click", () => openSettingsTab("server"));
+  $("btn-mode-war-general")?.addEventListener("click", () => openMatchmakingMode("casual_war_general"));
   $("btn-mode-commander").addEventListener("click", () => openMatchmakingMode("casual_commander"));
   $("btn-mode-normal").addEventListener("click", () => openMatchmakingMode("casual_normal"));
   $("btn-mode-custom").addEventListener("click", () => navigateTo("custom"));
@@ -2371,7 +2510,7 @@ function bindEvents() {
 
   // Ranked / Casual Matchmaking screen — leaving explicitly exits the party!
   $("btn-ranked-back").addEventListener("click", () => {
-    const dest = state.queueMode === "ranked_commander" ? "home" : "casual-modes";
+    const dest = (state.queueMode === "ranked_war_general" || state.queueMode === "ranked_commander") ? "home" : "casual-modes";
     leaveCurrentParty();
     navigateTo(dest);
   });
@@ -2488,7 +2627,8 @@ function bindEvents() {
   document.querySelectorAll("#create-battle-mode .rule-btn").forEach((btn) => btn.addEventListener("click", () => {
     document.querySelectorAll("#create-battle-mode .rule-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    state.createBattleMode = btn.dataset.bmode === "commander" ? "commander" : "normal";
+    const m = btn.dataset.bmode;
+    state.createBattleMode = (m === "war_general" || m === "commander") ? m : "normal";
     sfx.play("pick");
   }));
   $("btn-battle-join").addEventListener("click", () => joinRoomByCode($("battle-join-code").value));
@@ -2594,7 +2734,7 @@ function bindEvents() {
 
   // Commander / Unified Battlefield Viewer actions + Surrender Vote & Waiting-Room Return
   $("btn-cmd-spectate").addEventListener("click", () => {
-    window.CommanderMap?.toggleSpectateMode();
+    window.CommanderMap?.toggleTacticalMap();
   });
   const returnToWaitingRoomFromMatch = async () => {
     $("cmd-resign-modal")?.classList.add("hidden");

@@ -1932,11 +1932,11 @@ html, body {
   background: rgba(200, 155, 60, 0.2);
 }
 
-/* 4-Way Radial Command Wheel (Right-Click) */
+/* 5-Way Tactical Radial Command Wheel (Right-Click Hold / V) */
 .cmd-radial-wheel {
   position: fixed;
-  width: 240px;
-  height: 240px;
+  width: 280px;
+  height: 280px;
   transform: translate(-50%, -50%);
   z-index: 40;
   pointer-events: auto;
@@ -1944,11 +1944,10 @@ html, body {
 
 .radial-ring {
   position: absolute;
-  inset: 16px;
+  inset: 22px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(7, 13, 24, 0.35) 28%, rgba(8, 16, 30, 0.90) 64%, rgba(200, 155, 60, 0.45) 100%);
-  border: 2px solid rgba(250, 227, 156, 0.72);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.75);
+  background: radial-gradient(circle, rgba(7, 13, 24, 0.25) 26%, rgba(8, 16, 30, 0.88) 64%, rgba(200, 155, 60, 0.42) 100%);
+  box-shadow: 0 14px 42px rgba(0, 0, 0, 0.78), inset 0 0 0 1.5px rgba(250, 227, 156, 0.55);
   pointer-events: none;
 }
 
@@ -1956,12 +1955,12 @@ html, body {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 58px;
-  height: 58px;
+  width: 56px;
+  height: 56px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
   background: rgba(9, 15, 28, 0.96);
-  border: 1.5px solid var(--gold);
+  box-shadow: inset 0 0 0 1.5px rgba(200, 155, 60, 0.7), 0 6px 18px rgba(0,0,0,0.6);
   display: grid;
   place-items: center;
   font-size: 10px;
@@ -1973,33 +1972,257 @@ html, body {
 
 .radial-slice {
   position: absolute;
-  min-width: 96px;
-  padding: 7px 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(9, 17, 32, 0.92);
+  min-width: 104px;
+  padding: 8px 11px;
+  border-radius: 11px;
+  border: 0;
+  background: linear-gradient(180deg, rgba(22, 34, 56, 0.95), rgba(8, 15, 28, 0.96));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -2px 0 rgba(0, 0, 0, 0.55), 0 8px 20px rgba(0, 0, 0, 0.55);
   color: #f8fafc;
   display: flex;
   flex-direction: column;
   align-items: center;
   cursor: pointer;
-  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+  transition: transform 0.11s ease, background 0.11s ease, box-shadow 0.11s ease;
 }
 
-.radial-slice strong { font-size: 11px; white-space: nowrap; }
-.radial-slice span { font-size: 9px; color: var(--muted); white-space: nowrap; }
+.radial-slice strong { font-size: 11.5px; white-space: nowrap; }
+.radial-slice span { font-size: 9.5px; color: var(--muted); white-space: nowrap; }
 
-.radial-slice.top    { left: 50%; top: 0; transform: translateX(-50%); }
-.radial-slice.right  { right: -12px; top: 50%; transform: translateY(-50%); }
-.radial-slice.bottom { left: 50%; bottom: 0; transform: translateX(-50%); }
-.radial-slice.left   { left: -12px; top: 50%; transform: translateY(-50%); }
+/* 5 evenly spaced sectors around center (72 deg apart) */
+.radial-slice.s-attack { left: 50%; top: 0; transform: translate(-50%, 0); }
+.radial-slice.s-rally  { left: 90%; top: 36%; transform: translate(-50%, -50%); }
+.radial-slice.s-march  { left: 76%; top: 82%; transform: translate(-50%, -50%); }
+.radial-slice.s-hold   { left: 24%; top: 82%; transform: translate(-50%, -50%); }
+.radial-slice.s-free   { left: 10%; top: 36%; transform: translate(-50%, -50%); }
 
 .radial-slice:hover,
 .radial-slice.active {
-  border-color: var(--gold-bright);
-  background: rgba(200, 155, 60, 0.3);
-  box-shadow: 0 0 18px rgba(250, 227, 156, 0.38);
+  background: linear-gradient(180deg, rgba(250, 227, 156, 0.34), rgba(168, 120, 32, 0.42));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 0 24px rgba(250, 227, 156, 0.45);
 }
+.radial-slice.s-attack.active { background: linear-gradient(180deg, rgba(239, 68, 68, 0.52), rgba(127, 29, 29, 0.72)); box-shadow: 0 0 26px rgba(239, 68, 68, 0.55); }
+.radial-slice.s-rally.active  { background: linear-gradient(180deg, rgba(10, 200, 185, 0.48), rgba(15, 118, 110, 0.72)); box-shadow: 0 0 26px rgba(78, 242, 228, 0.55); }
+.radial-slice.s-march.active  { background: linear-gradient(180deg, rgba(59, 130, 246, 0.52), rgba(30, 58, 138, 0.72)); box-shadow: 0 0 26px rgba(96, 165, 250, 0.55); }
+.radial-slice.s-hold.active   { background: linear-gradient(180deg, rgba(245, 158, 11, 0.5), rgba(146, 64, 14, 0.72)); box-shadow: 0 0 26px rgba(251, 191, 36, 0.55); }
+.radial-slice.s-free.active   { background: linear-gradient(180deg, rgba(168, 85, 247, 0.48), rgba(88, 28, 135, 0.72)); box-shadow: 0 0 26px rgba(192, 132, 252, 0.55); }
+
+/* War General Play Mode (full interactive Survev WebGL canvas + radial overlay!) */
+.cmd-screen.war-general-play .cmd-live-frame {
+  z-index: 2 !important;
+  pointer-events: auto !important;
+  opacity: 1 !important;
+}
+.cmd-screen.war-general-play .cmd-canvas {
+  z-index: 3 !important;
+  pointer-events: none !important;
+  background: transparent !important;
+}
+.cmd-screen.war-general-play #cmd-squad-dock,
+.cmd-screen.war-general-play .cmd-bottom-bar,
+.cmd-screen.war-general-play #cmd-minimap-wrap,
+.cmd-screen.war-general-play #cmd-deploy-banner,
+.cmd-screen.war-general-play #cmd-spectate-bar {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+.cmd-screen.war-general-play #cmd-top-bar {
+  z-index: 12;
+  opacity: 0.92;
+  transform: scale(0.92);
+  transform-origin: top center;
+}
+
+/* 4-Card Mode Grid */
+.modes-grid.modes-grid-4 {
+  grid-template-columns: repeat(4, minmax(220px, 1fr)) !important;
+  max-width: 1260px !important;
+  gap: 18px !important;
+}
+@media (max-width: 1080px) {
+  .modes-grid.modes-grid-4 {
+    grid-template-columns: repeat(2, minmax(240px, 1fr)) !important;
+  }
+}
+
+/* Keybinds Settings Tab */
+.keybinds-header { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.kb-capture-hint {
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: rgba(10, 200, 185, 0.16);
+  color: #4ef2e4;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+.keybinds-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.kb-group-title {
+  margin-top: 8px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: var(--gold-bright);
+  text-transform: uppercase;
+}
+.kb-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.045);
+}
+.kb-row span { font-size: 12.5px; color: #e2e8f0; }
+.kb-bind-btn {
+  min-width: 112px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 0;
+  background: rgba(9, 17, 32, 0.88);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), inset 0 -2px 0 rgba(0,0,0,0.45);
+  color: #fae39c;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.kb-bind-btn.listening {
+  background: rgba(10, 200, 185, 0.28);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(78, 242, 228, 0.55);
+}
+
+/* Victory / Defeat Animated Outcome Cards */
+.outcome-card {
+  position: relative;
+  overflow: hidden;
+  min-width: 440px;
+}
+.outcome-fx-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+.outcome-card > *:not(.outcome-fx-layer) {
+  position: relative;
+  z-index: 2;
+}
+.outcome-sweep {
+  position: absolute;
+  top: -40%;
+  left: -80%;
+  width: 65%;
+  height: 180%;
+  opacity: 0;
+  transform: rotate(22deg);
+}
+.outcome-vignette {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.outcome-embers {
+  position: absolute;
+  inset: 0;
+}
+.outcome-ember {
+  position: absolute;
+  bottom: -10px;
+  border-radius: 50%;
+  animation: outcomeEmberRise linear infinite;
+}
+@keyframes outcomeEmberRise {
+  0% { transform: translateY(0) scale(0.8); opacity: 0; }
+  18% { opacity: 0.95; }
+  100% { transform: translateY(-420px) translateX(var(--dx, 18px)) scale(0.3); opacity: 0; }
+}
+@keyframes victorySweep {
+  0% { left: -80%; opacity: 0; }
+  20% { opacity: 0.6; }
+  100% { left: 130%; opacity: 0; }
+}
+@keyframes outcomeCrestPop {
+  0% { transform: scale(0.35) rotate(-12deg); opacity: 0; }
+  62% { transform: scale(1.12) rotate(3deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+}
+@keyframes defeatImpactShake {
+  0%, 100% { transform: translate3d(0,0,0); }
+  15% { transform: translate3d(-10px, 4px, 0); }
+  30% { transform: translate3d(9px, -3px, 0); }
+  45% { transform: translate3d(-6px, 2px, 0); }
+  65% { transform: translate3d(5px, -1px, 0); }
+  82% { transform: translate3d(-2px, 1px, 0); }
+}
+
+.outcome-card.outcome-victory {
+  background: radial-gradient(circle at 50% 18%, rgba(250, 227, 156, 0.28), rgba(16, 22, 34, 0.97) 62%);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.78), 0 0 65px rgba(250, 204, 21, 0.34);
+}
+.outcome-card.outcome-victory .outcome-sweep {
+  background: linear-gradient(90deg, transparent, rgba(253, 224, 71, 0.42), transparent);
+  animation: victorySweep 2.4s ease-out infinite;
+}
+.outcome-card.outcome-victory .outcome-crest-wrap img {
+  filter: drop-shadow(0 0 24px rgba(250, 204, 21, 0.85));
+  animation: outcomeCrestPop 0.65s cubic-bezier(.18,.9,.32,1.28) both;
+}
+.outcome-card.outcome-victory .outcome-title {
+  background: linear-gradient(180deg, #fff8d6 0%, #fae39c 45%, #d49b28 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-size: 38px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  margin: 4px 0;
+  text-shadow: 0 6px 28px rgba(250, 204, 21, 0.45);
+}
+
+.outcome-card.outcome-defeat {
+  background: radial-gradient(circle at 50% 18%, rgba(185, 28, 28, 0.32), rgba(12, 10, 14, 0.98) 65%);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.86), 0 0 55px rgba(220, 38, 38, 0.32);
+  animation: defeatImpactShake 0.42s ease both;
+}
+.outcome-card.outcome-defeat .outcome-vignette {
+  opacity: 1;
+  background: radial-gradient(circle, transparent 35%, rgba(127, 29, 29, 0.58) 100%);
+}
+.outcome-card.outcome-defeat .outcome-crest-wrap img {
+  filter: grayscale(0.75) drop-shadow(0 0 20px rgba(239, 68, 68, 0.72));
+  transform: rotate(-8deg);
+  animation: outcomeCrestPop 0.55s ease both;
+}
+.outcome-card.outcome-defeat .outcome-title {
+  color: #f87171;
+  font-size: 38px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  margin: 4px 0;
+  text-shadow: 0 0 24px rgba(239, 68, 68, 0.52);
+}
+.outcome-winner-name { font-size: 16px; font-weight: 800; margin-bottom: 2px; }
+.outcome-subtitle { font-size: 13px; color: #cbd5e1; margin: 2px 0 12px; min-height: 18px; }
+.victory-gen-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  margin-left: 6px;
+}
+.victory-gen-badge.alive { background: rgba(16, 185, 129, 0.24); color: #6ee7b7; }
+.victory-gen-badge.fallen { background: rgba(239, 68, 68, 0.24); color: #fca5a5; }
 
 /* ============================================================
    SCULPTED BORDERLESS AAA GAME CONTROLS (Zero AI-style borders)

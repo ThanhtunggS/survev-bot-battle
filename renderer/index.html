@@ -83,7 +83,7 @@
         <div class="home-bottom-left">
           <div class="home-ticker" id="home-ticker">
             <span class="ticker-dot"></span>
-            <span id="home-ticker-text">Chọn GIAO ĐẤU để vào Đấu Hạng Commander hoặc Đấu Thường để chọn các chế độ chơi.</span>
+            <span id="home-ticker-text">Chọn GIAO ĐẤU để vào Đấu Hạng War General (60v60 + Tướng) hoặc Đấu Thường để chọn chế độ.</span>
           </div>
           <div class="gold-horizon-line"></div>
           <div class="home-dock">
@@ -105,7 +105,7 @@
 
         <!-- Bottom-Right Hero Action Cluster -->
         <div class="home-action-cluster">
-          <button class="hex-action-btn sfx-hover" id="btn-home-custom" title="Chọn chế độ Đấu Thường (Commander, Normal Battle, Custom Battle)">
+          <button class="hex-action-btn sfx-hover" id="btn-home-custom" title="Chọn chế độ Đấu Thường (War General, Commander, Normal Battle, Custom Battle)">
             <div class="hex-ring">
               <img src="assets/img/crossed-swords.svg" alt="Đấu Thường" />
             </div>
@@ -149,12 +149,30 @@
       </header>
 
       <div class="modes-gallery-stage">
-        <div class="modes-grid">
-          <!-- Mode 1: COMMANDER -->
-          <button class="mode-card featured sfx-hover" id="btn-mode-commander" style="--m-bg:url('assets/bg/faction.webp');--m-accent:#fae39c;">
+        <div class="modes-grid modes-grid-4">
+          <!-- Mode 1: WAR GENERAL -->
+          <button class="mode-card featured sfx-hover" id="btn-mode-war-general" style="--m-bg:url('assets/bg/cobalt.webp');--m-accent:#fae39c;">
             <div class="mode-card-bg"></div>
             <div class="mode-card-scrim"></div>
-            <div class="mode-card-badge gold">CHẾ ĐỘ CHÍNH · RTS</div>
+            <div class="mode-card-badge gold">MẶC ĐỊNH HẠNG · FPS+RTS</div>
+            <div class="mode-card-body">
+              <div class="mode-card-eyebrow">60 BOT + CHỦ TƯỚNG · ~15 PHÚT</div>
+              <h3>WAR GENERAL</h3>
+              <p>Trực tiếp ra trận với Full Lv3, 2× SV-98, 8× Scope &amp; đầy hồi phục. Vừa bắn vừa giữ Chuột Phải điều phối quân hoặc bấm G mở bản đồ!</p>
+              <div class="mode-card-tags">
+                <span>2× SV-98 · 8×</span>
+                <span>Tướng Chết = Thua</span>
+                <span>Menu Chuột Phải</span>
+              </div>
+              <div class="mode-card-cta">CHỌN WAR GENERAL →</div>
+            </div>
+          </button>
+
+          <!-- Mode 2: COMMANDER -->
+          <button class="mode-card sfx-hover" id="btn-mode-commander" style="--m-bg:url('assets/bg/faction.webp');--m-accent:#a78bfa;">
+            <div class="mode-card-bg"></div>
+            <div class="mode-card-scrim"></div>
+            <div class="mode-card-badge">CHỈ HUY THUẦN · RTS</div>
             <div class="mode-card-body">
               <div class="mode-card-eyebrow">60 VS 60 · ~15 PHÚT</div>
               <h3>COMMANDER</h3>
@@ -168,7 +186,7 @@
             </div>
           </button>
 
-          <!-- Mode 2: NORMAL BATTLE -->
+          <!-- Mode 3: NORMAL BATTLE -->
           <button class="mode-card sfx-hover" id="btn-mode-normal" style="--m-bg:url('assets/bg/main.webp');--m-accent:#4ef2e4;">
             <div class="mode-card-bg"></div>
             <div class="mode-card-scrim"></div>
@@ -186,7 +204,7 @@
             </div>
           </button>
 
-          <!-- Mode 3: CUSTOM BATTLE -->
+          <!-- Mode 4: CUSTOM BATTLE -->
           <button class="mode-card sfx-hover" id="btn-mode-custom" style="--m-bg:url('assets/bg/desert.webp');--m-accent:#f59e0b;">
             <div class="mode-card-bg"></div>
             <div class="mode-card-scrim"></div>
@@ -194,7 +212,7 @@
             <div class="mode-card-body">
               <div class="mode-card-eyebrow">TỐI ĐA 120 BOT</div>
               <h3>CUSTOM BATTLE</h3>
-              <p>Tự lập phòng hoặc nhập mã phòng. Tùy chỉnh bản đồ, số phe, giới hạn bot mỗi phe &amp; chọn luật Auto hoặc Commander.</p>
+              <p>Tự lập phòng hoặc nhập mã phòng. Tùy chỉnh bản đồ, số phe, giới hạn bot &amp; chọn thể thức War General, Commander hoặc Auto.</p>
               <div class="mode-card-tags">
                 <span>2–5 Phe</span>
                 <span>Mã Phòng ID</span>
@@ -217,8 +235,8 @@
             <span>‹</span> QUAY LẠI
           </button>
           <div class="header-title-block">
-            <div class="header-eyebrow" id="ranked-eyebrow">CHẾ ĐỘ CHÍNH THỨC · 60 VS 60 RTS</div>
-            <h2 id="ranked-title">ĐẤU HẠNG — COMMANDER</h2>
+            <div class="header-eyebrow" id="ranked-eyebrow">CHẾ ĐỘ CHÍNH THỨC · 60 BOT + CHỦ TƯỚNG</div>
+            <h2 id="ranked-title">ĐẤU HẠNG — WAR GENERAL</h2>
           </div>
         </div>
 
@@ -374,7 +392,8 @@
             <span>Luật thi đấu</span>
             <div class="rule-toggle-row" id="create-battle-mode">
               <button type="button" class="rule-btn active sfx-hover" data-bmode="normal">Auto Battle</button>
-              <button type="button" class="rule-btn sfx-hover" data-bmode="commander">Commander RTS</button>
+              <button type="button" class="rule-btn sfx-hover" data-bmode="commander">Commander</button>
+              <button type="button" class="rule-btn sfx-hover" data-bmode="war_general">War General</button>
             </div>
           </div>
         </div>
@@ -517,12 +536,20 @@
         </div>
       </div>
 
-      <!-- Victory Podium -->
+      <!-- Victory / Defeat Modal (Regular / Room) -->
       <div class="modal-backdrop hidden" id="victory-modal">
-        <div class="modal-card victory-card">
-          <img class="victory-crest" src="assets/img/chicken.svg" alt="Winner" />
-          <div class="header-eyebrow">TRẬN ĐẤU KẾT THÚC</div>
-          <h2 id="victory-faction-name">Phe Chiến Thắng</h2>
+        <div class="modal-card victory-card outcome-card" id="victory-card">
+          <div class="outcome-fx-layer" aria-hidden="true">
+            <div class="outcome-sweep"></div>
+            <div class="outcome-vignette"></div>
+            <div class="outcome-embers" id="victory-embers"></div>
+          </div>
+          <div class="outcome-crest-wrap">
+            <img class="victory-crest" id="victory-crest-img" src="assets/img/chicken.svg" alt="Outcome" />
+          </div>
+          <div class="header-eyebrow outcome-eyebrow" id="victory-eyebrow">TRẬN ĐẤU KẾT THÚC</div>
+          <h2 class="outcome-title" id="victory-faction-name">Phe Chiến Thắng</h2>
+          <p class="outcome-subtitle" id="victory-subtitle"></p>
           <div class="victory-table" id="victory-table"></div>
           <div class="modal-actions">
             <button class="btn-gold sfx-hover" id="btn-return-lobby">Tiếp tục</button>
@@ -768,25 +795,35 @@
         </div>
       </div>
 
-      <!-- 4-Way Radial Command Wheel (Alt+Right-Click / V) -->
-      <div class="cmd-radial-wheel hidden" id="cmd-radial-wheel">
+      <!-- 5-Way Tactical Radial Command Wheel (Right-Click Hold / V) -->
+      <div class="cmd-radial-wheel radial-5 hidden" id="cmd-radial-wheel">
         <div class="radial-ring"></div>
-        <button class="radial-slice top" data-rdir="top"><strong id="rad-top-lbl">Tấn Công</strong><span id="rad-top-sub">Attack-Move</span></button>
-        <button class="radial-slice right" data-rdir="right"><strong id="rad-right-lbl">Hành Quân Gấp</strong><span id="rad-right-sub">Force March</span></button>
-        <button class="radial-slice bottom" data-rdir="bottom"><strong id="rad-bottom-lbl">Cố Thủ</strong><span id="rad-bottom-sub">Hold Position</span></button>
-        <button class="radial-slice left" data-rdir="left"><strong id="rad-left-lbl">Tự Do</strong><span id="rad-left-sub">Auto AI</span></button>
-        <div class="radial-center" id="rad-center-lbl">LỆNH</div>
+        <button class="radial-slice slice-5 s-attack" data-rdir="attack"><strong>⚔ Tấn Công</strong><span>Attack rộng</span></button>
+        <button class="radial-slice slice-5 s-rally" data-rdir="rally"><strong>📣 Tập Hợp</strong><span>Gọi cận vệ</span></button>
+        <button class="radial-slice slice-5 s-march" data-rdir="force_march"><strong>⚡ Hành Quân</strong><span>Force March</span></button>
+        <button class="radial-slice slice-5 s-hold" data-rdir="hold"><strong>🛡 Cố Thủ</strong><span>Giữ vị trí</span></button>
+        <button class="radial-slice slice-5 s-free" data-rdir="free"><strong>🔓 Tự Do</strong><span>Auto AI</span></button>
+        <div class="radial-center" id="rad-center-lbl">HỦY</div>
       </div>
 
-      <!-- Commander Victory Modal -->
+      <!-- Commander / War General Victory & Defeat Modal -->
       <div class="modal-backdrop hidden" id="cmd-victory-modal">
-        <div class="modal-card victory-card">
-          <img class="victory-crest" src="assets/img/chicken.svg" alt="Winner" />
-          <div class="header-eyebrow">TRẬN COMMANDER KẾT THÚC</div>
-          <h2 id="cmd-victory-faction-name">Phe Chiến Thắng</h2>
+        <div class="modal-card victory-card outcome-card" id="cmd-victory-card">
+          <div class="outcome-fx-layer" aria-hidden="true">
+            <div class="outcome-sweep"></div>
+            <div class="outcome-vignette"></div>
+            <div class="outcome-embers" id="cmd-victory-embers"></div>
+          </div>
+          <div class="outcome-crest-wrap">
+            <img class="victory-crest" id="cmd-victory-crest-img" src="assets/img/crown.svg" alt="Outcome" />
+          </div>
+          <div class="header-eyebrow outcome-eyebrow" id="cmd-victory-eyebrow">TRẬN ĐẤU KẾT THÚC</div>
+          <h2 class="outcome-title" id="cmd-victory-title">CHIẾN THẮNG</h2>
+          <div class="outcome-winner-name" id="cmd-victory-faction-name">Phe Chiến Thắng</div>
+          <p class="outcome-subtitle" id="cmd-victory-subtitle"></p>
           <div class="victory-table" id="cmd-victory-table"></div>
           <div class="modal-actions">
-            <button class="btn-gold sfx-hover" id="btn-cmd-victory-exit">Quay về Sảnh</button>
+            <button class="btn-gold sfx-hover" id="btn-cmd-victory-exit">Về Phòng Chờ</button>
           </div>
         </div>
       </div>
@@ -1041,6 +1078,7 @@
       <div class="settings-layout">
         <nav class="settings-nav">
           <button class="s-tab active sfx-hover" data-stab="server">Kết nối Server</button>
+          <button class="s-tab sfx-hover" data-stab="keybinds">Phím tắt</button>
           <button class="s-tab sfx-hover" data-stab="graphics">Đồ họa</button>
           <button class="s-tab sfx-hover" data-stab="audio">Âm thanh</button>
           <button class="s-tab sfx-hover" data-stab="contract">Chuẩn Bot</button>
@@ -1060,6 +1098,20 @@
             <div class="btn-row">
               <button class="btn-cyan sfx-hover" id="btn-test-server">Kiểm tra kết nối</button>
               <button class="btn-gold sfx-hover" id="btn-save-settings">Lưu Cài Đặt</button>
+            </div>
+          </div>
+
+          <div class="s-pane" id="stab-keybinds">
+            <div class="keybinds-header">
+              <p class="muted" style="font-size:12px;margin:0;line-height:1.45;">
+                Chuẩn Survev gốc · <strong>Chuột Phải</strong> đã được chuyển thành <strong>Menu Điều Phối Quân (5 lệnh)</strong> trong War General (biểu cảm dời sang phím <strong>C</strong>). Nhấn vào ô phím để gán lại.
+              </p>
+              <div class="kb-capture-hint hidden" id="kb-capture-hint">Nhấn phím / nút chuột / cuộn chuột mới (Esc để hủy)...</div>
+            </div>
+            <div class="keybinds-list" id="keybinds-list"></div>
+            <div class="btn-row" style="margin-top:12px;">
+              <button class="btn-ghost sfx-hover" id="btn-reset-keybinds">Khôi phục mặc định</button>
+              <button class="btn-gold sfx-hover" id="btn-save-keybinds">Lưu Phím tắt</button>
             </div>
           </div>
 

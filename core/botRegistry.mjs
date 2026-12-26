@@ -33,6 +33,34 @@ export const DEFAULT_PRESETS = [
     { id: "p3", name: "Đội hình 3", shares: [] },
 ];
 
+// Keybinds matching Survev defaults + BotBattle War General overrides (type: 1=Key, 2=MouseButton, 3=MouseWheel)
+export const DEFAULT_KEYBINDS = {
+    MoveUp: { type: 1, code: 87 },         // W
+    MoveDown: { type: 1, code: 83 },       // S
+    MoveLeft: { type: 1, code: 65 },       // A
+    MoveRight: { type: 1, code: 68 },      // D
+    Fire: { type: 2, code: 0 },            // Left Mouse
+    Reload: { type: 1, code: 82 },         // R
+    Interact: { type: 1, code: 70 },       // F
+    Cancel: { type: 1, code: 88 },         // X
+    EquipPrimary: { type: 1, code: 49 },   // 1
+    EquipSecondary: { type: 1, code: 50 }, // 2
+    EquipMelee: { type: 1, code: 51 },     // 3
+    EquipThrowable: { type: 1, code: 52 }, // 4
+    EquipLastWeap: { type: 1, code: 81 },  // Q
+    StowWeapons: { type: 1, code: 69 },    // E
+    SwapWeapSlots: { type: 1, code: 84 },  // T
+    EquipNextWeap: { type: 3, code: 1 },   // Wheel Down
+    EquipPrevWeap: { type: 3, code: -1 },  // Wheel Up
+    UseBandage: { type: 1, code: 55 },     // 7
+    UseHealthKit: { type: 1, code: 56 },   // 8
+    UseSoda: { type: 1, code: 57 },        // 9
+    UsePainkiller: { type: 1, code: 48 },  // 0
+    CommandMenu: { type: 2, code: 2 },     // Right Mouse (replaces Survev Emote!)
+    TacticalMap: { type: 1, code: 71 },    // G
+    EmoteMenu: { type: 1, code: 67 },      // C
+};
+
 export const DEFAULT_SETTINGS = {
     serverUrl: "http://127.0.0.1:8000",
     spectateBaseUrl: "http://127.0.0.1:3000",
@@ -46,6 +74,7 @@ export const DEFAULT_SETTINGS = {
     stats: { matches: 0, wins: 0 },
     graphics: { ...DEFAULT_GRAPHICS },
     botRuntime: { ...DEFAULT_BOT_RUNTIME },
+    keybinds: { ...DEFAULT_KEYBINDS },
     presets: DEFAULT_PRESETS.map((p) => ({ ...p, shares: [] })),
     activePresetId: "p1",
 };
@@ -65,6 +94,7 @@ function normalizeSettings(raw = {}) {
         ...raw,
         graphics: { ...DEFAULT_GRAPHICS, ...(raw.graphics || {}) },
         botRuntime: { ...DEFAULT_BOT_RUNTIME, ...(raw.botRuntime || {}) },
+        keybinds: { ...DEFAULT_KEYBINDS, ...(raw.keybinds && typeof raw.keybinds === "object" ? raw.keybinds : {}) },
         stats: { matches: 0, wins: 0, ...(raw.stats || {}) },
         favoriteBotIds: Array.isArray(raw.favoriteBotIds) ? raw.favoriteBotIds.slice(0, 3) : [],
         friends: Array.isArray(raw.friends) ? raw.friends : [],
