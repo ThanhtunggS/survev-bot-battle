@@ -743,7 +743,7 @@
           <button class="cmd-stance-btn sfx-hover" data-cmd-action="force_march" title="Hành quân gấp (M)">[M] Hành Quân</button>
           <button class="cmd-stance-btn sfx-hover" data-cmd-action="hold" title="Cố thủ tại chỗ (H)">[H] Cố Thủ</button>
           <button class="cmd-stance-btn warn sfx-hover" data-cmd-action="retreat" title="Rút lui về vùng an toàn (R)">[R] Rút Lui</button>
-          <button class="cmd-stance-btn sfx-hover" data-cmd-action="free" title="Trả lại quyền AI tự do (X)">[X] Tự Do</button>
+          <button class="cmd-stance-btn sfx-hover" data-cmd-action="free" id="btn-cmd-free-stance" title="Dừng lệnh chỉ thị cho tất cả bot (Z)">[Z] Tự Do</button>
           <button class="cmd-stance-btn accent sfx-hover" data-cmd-action="hotspot" title="Nhảy tới điểm giao tranh (Space)">[Space] Điểm Nóng</button>
         </div>
         <div class="cmd-filter-chips" id="cmd-filter-chips"></div>
@@ -827,6 +827,52 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 4B: POST-MATCH STATS HUB (Dedicated Summary Screen)
+         ============================================================ -->
+    <section class="screen post-match-screen" id="screen-post-match">
+      <div class="pm-bg-aura" aria-hidden="true"></div>
+
+      <header class="pm-hero">
+        <div class="pm-hero-left">
+          <div class="pm-crest-badge">
+            <img id="pm-crest-img" src="assets/img/crown.svg" alt="Outcome" />
+          </div>
+          <div class="pm-hero-text">
+            <div class="pm-eyebrow" id="pm-eyebrow">BÁO CÁO CHIẾN TRƯỜNG</div>
+            <h1 class="pm-title" id="pm-title">CHIẾN THẮNG</h1>
+            <div class="pm-hero-subrow">
+              <span class="pm-winner-chip" id="pm-winner-chip">Phe Đỏ</span>
+              <span class="pm-subtitle" id="pm-subtitle">Đại quân thống lĩnh toàn bộ chiến trường!</span>
+            </div>
+          </div>
+        </div>
+        <div class="pm-meta-pills" id="pm-meta-pills"></div>
+      </header>
+
+      <div class="pm-kpi-strip" id="pm-kpi-strip"></div>
+
+      <div class="pm-body">
+        <div class="pm-tabs" role="tablist">
+          <button type="button" class="pm-tab active sfx-hover" data-pm-tab="factions" role="tab">Bảng Tổng Sắp Phe</button>
+          <button type="button" class="pm-tab sfx-hover" data-pm-tab="mvp" role="tab">Top Chiến Binh (MVP)</button>
+        </div>
+
+        <div class="pm-panel" id="pm-panel-factions">
+          <div class="pm-factions-grid" id="pm-factions-grid"></div>
+        </div>
+
+        <div class="pm-panel hidden" id="pm-panel-mvp">
+          <div class="pm-mvp-list" id="pm-mvp-list"></div>
+        </div>
+      </div>
+
+      <footer class="pm-footer">
+        <button type="button" class="btn-ghost pm-leave-btn sfx-hover" id="btn-pm-leave-party">Thoát Tổ Đội</button>
+        <button type="button" class="start-game-btn gold pm-lobby-btn sfx-hover" id="btn-pm-return-lobby">Về Sảnh</button>
+      </footer>
     </section>
 
     <!-- ============================================================
@@ -1364,6 +1410,47 @@
         <button class="btn-ghost sfx-hover" id="btn-guide-open-doc">Mở BOT_CONTRACT.md</button>
         <button class="btn-gold sfx-hover" id="btn-close-incompat">Đã hiểu</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       CINEMATIC MOBA VICTORY / DEFEAT OVERLAY (Fade -> Animate -> Click)
+       ============================================================ -->
+  <div class="outcome-cinematic hidden" id="outcome-cinematic" role="dialog" aria-modal="true">
+    <div class="oc-backdrop"></div>
+    <div class="oc-rays" aria-hidden="true"></div>
+    <div class="oc-shockwave" aria-hidden="true"></div>
+    <div class="oc-flare" aria-hidden="true"></div>
+    <div class="oc-vignette" aria-hidden="true"></div>
+    <div class="oc-particles" id="oc-particles" aria-hidden="true"></div>
+
+    <div class="oc-stage">
+      <div class="oc-emblem-wrap">
+        <div class="oc-halo oc-halo-outer"></div>
+        <div class="oc-halo oc-halo-inner"></div>
+        <div class="oc-wings oc-wing-left"></div>
+        <div class="oc-wings oc-wing-right"></div>
+        <div class="oc-crest-shield">
+          <img class="oc-crest-img" id="oc-crest-img" src="assets/img/crown.svg" alt="Outcome" />
+        </div>
+      </div>
+
+      <div class="oc-eyebrow" id="oc-eyebrow">TRẬN ĐẤU KẾT THÚC</div>
+      <div class="oc-title-wrap">
+        <h1 class="oc-title" id="oc-title">CHIẾN THẮNG</h1>
+      </div>
+
+      <div class="oc-divider" aria-hidden="true">
+        <span></span><i></i><span></span>
+      </div>
+
+      <div class="oc-winner-line" id="oc-winner-line">Phe Đỏ</div>
+      <p class="oc-subtitle" id="oc-subtitle"></p>
+    </div>
+
+    <div class="oc-continue-wrap" id="oc-continue-wrap">
+      <span class="oc-continue-pulse"></span>
+      <span class="oc-continue-text">NHẤN VÀO MÀN HÌNH ĐỂ TIẾP TỤC</span>
     </div>
   </div>
 

@@ -296,7 +296,8 @@
       this._hideLiveFrame();
       this._syncBrushUI();
       this._syncStanceUI();
-      this._syncObserverModeUI();
+      this._syncCancelOrdersKeyHint();
+      document.getElementById("screen-commander-battle")?.classList.remove("match-ending-fade");
       document.getElementById("cmd-detent-hint")?.classList.add("hidden");
       document.getElementById("cmd-victory-modal")?.classList.add("hidden");
 
@@ -357,8 +358,73 @@
         : 71;
     }
 
+    _getCancelOrdersKeyCode() {
+      const kb = this.keybinds || {};
+      return kb.CancelOrders && kb.CancelOrders.type === 1 && Number(kb.CancelOrders.code) > 0
+        ? Number(kb.CancelOrders.code)
+        : 90; // Z (keeps Survev native X = Cancel Heal untouched!)
+    }
+
+    _formatKeyLabel(code) {
+      const c = Number(code);
+      if (c >= 65 && c <= 90) return String.fromCharCode(c);
+      if (c >= 48 && c <= 57) return String.fromCharCode(c);
+      const sp = { 32: "Space", 9: "Tab", 13: "Enter" };
+      return sp[c] || `Key${c}`;
+    }
+
+    _syncCancelOrdersKeyHint() {
+      const lbl = this._formatKeyLabel(this._getCancelOrdersKeyCode());
+      const freeBtn = document.getElementById("btn-cmd-free-stance");
+      if (freeBtn) {
+        freeBtn.textContent = `[${lbl}] Tự Do`;
+        freeBtn.title = `Dừng lệnh chỉ thị cho tất cả bot (${lbl})`;
+      }
+      this._syncObserverModeUI();
+    }
+
+    cancelAllMyOrders() {
+      if (!this.active || this.viewOnly || !this.view) return;
+      if (this.view.phase === "deployment") return;
+      const myAllies = this._getMyAllies();
+      const ordered = myAllies.filter((a) => a.order && a.order.stance !== "free");
+      const baseOrderId = this.orderSeq++;
+      const allUnitIds = myAllies.map((a) => a.botUnitId);
+      const unitOrders = allUnitIds.map((uid) => ({ botUnitId: uid, orderId: baseOrderId, stance: "free" }));
+      // Clear local visual order lines immediately (0ms perceived latency)
+      for (const a of myAllies) {
+        a.order = null;
+      }
+      this.activeStance = "attack_move";
+      this._syncStanceUI();
+      this.callbacks.onIssueOrder?.({
+        unitIds: "all",
+        cancelAll: true,
+        order: { orderId: baseOrderId, stance: "free" },
+        unitOrders,
+      });
+      const anchor = this._getTacticalAnchorPos(this.cam.x, this.cam.y);
+      this.ripples.push({
+        x: anchor.x,
+        y: anchor.y,
+        color: "#c084fc",
+        bornAt: performance.now(),
+        ttl: 950,
+        maxR: 38,
+        label: ordered.length > 0 ? `🔓 DỪNG CHỈ THỊ (${ordered.length} BOT)` : "🔓 TẤT CẢ BOT: AI TỰ DO",
+      });
+      this.callbacks.onToast?.(
+        ordered.length > 0
+          ? `Đã dừng lệnh chỉ thị cho ${ordered.length} bot — toàn quân chuyển sang AI tự do.`
+          : "Toàn bộ bot đã ở chế độ AI tự do.",
+        "",
+      );
+      this._renderSquadDock();
+    }
+
     applyKeybinds(keybinds) {
       this.keybinds = keybinds || null;
+      this._syncCancelOrdersKeyHint();
       try {
         this.liveFrame?.contentWindow?.postMessage({ type: "cmd_apply_keybinds", keybinds: this.keybinds }, "*");
       } catch { /* ignore */ }
@@ -436,12 +502,30 @@
       }
     }
 
+    beginMatchFadeOut() {
+      this._heldForwardedKeys.clear();
+      this.keysDown.clear();
+      this.spaceHeld = false;
+      this.dragMode = null;
+      this.closeRadial();
+      try {
+        this.liveFrame?.contentWindow?.postMessage({ type: "cmd_clear_keys" }, "*");
+        this.liveFrame?.blur?.();
+        window.focus();
+      } catch { /* ignore */ }
+      const screen = document.getElementById("screen-commander-battle");
+      if (screen) screen.classList.add("match-ending-fade");
+      document.getElementById("cmd-detent-hint")?.classList.add("hidden");
+      document.getElementById("cmd-resign-modal")?.classList.add("hidden");
+      document.getElementById("cmd-victory-modal")?.classList.add("hidden");
+    }
+
     close() {
       this.active = false;
       this.isWarGeneralMode = false;
       this._heldForwardedKeys.clear();
       const screen = document.getElementById("screen-commander-battle");
-      if (screen) screen.classList.remove("war-general-play");
+      if (screen) screen.classList.remove("war-general-play", "match-ending-fade");
       this.closeRadial();
       this._hideLiveFrame();
       if (this.liveFrame) {
@@ -484,11 +568,13 @@
       if (screen) screen.classList.toggle("observer-mode", this.viewOnly);
       if (obsBar) obsBar.classList.toggle("hidden", !this.viewOnly);
       if (hint) {
+        const zLbl = this._formatKeyLabel(this._getCancelOrdersKeyCode());
+        const gLbl = this._formatKeyLabel(this._getTacticalMapKeyCode());
         hint.textContent = this.viewOnly
-          ? "Chế độ Quan Sát · Kéo trái: Di chuyển bản đồ · Đúp chuột bot: Xem cận cảnh · G: Bản đồ"
+          ? `Chế độ Quan Sát · Kéo trái: Di chuyển bản đồ · Đúp chuột bot: Xem cận cảnh · ${gLbl}: Bản đồ`
           : this.isWarGeneralMode
-            ? "WASD: Di chuyển Tướng · Trái: Chọn / Đưa quân · Giữ Phải: Menu lệnh · Shift+Kéo Phải: Vẽ đội hình · G: Vào bắn"
-            : "Trái: Chọn / Đưa quân · Giữ Phải: Menu lệnh · Shift+Kéo Phải: Vẽ đội hình · Đúp chuột: Cận cảnh · G: Bản đồ";
+            ? `WASD: Di chuyển Tướng · Trái: Chọn / Đưa quân · Giữ Phải: Menu lệnh · ${zLbl}: Dừng lệnh toàn quân · ${gLbl}: Vào bắn`
+            : `Trái: Chọn / Đưa quân · Giữ Phải: Menu lệnh · Shift+Kéo Phải: Vẽ đội hình · ${zLbl}: Dừng lệnh toàn quân · ${gLbl}: Bản đồ`;
       }
     }
 
@@ -1099,6 +1185,15 @@
       }
       const screen = document.getElementById("screen-commander-battle");
       if (screen) screen.classList.remove("war-general-play");
+      if (typeof window.openMatchOutcomeCinematic === "function") {
+        window.openMatchOutcomeCinematic({
+          room,
+          winningTeamId,
+          factionStats,
+          meta,
+        });
+        return;
+      }
       document.getElementById("cmd-victory-modal")?.classList.remove("hidden");
     }
 
@@ -1440,6 +1535,10 @@
         this._jumpToHotspot();
         return;
       }
+      if (action === "free" && this.selectedUnitIds.size === 0) {
+        this.cancelAllMyOrders();
+        return;
+      }
       if (this.selectedUnitIds.size === 0) {
         this.callbacks.onToast?.("Hãy chọn ít nhất 1 nhóm quân trước.", "");
         return;
@@ -1448,6 +1547,10 @@
       if (!selected.length) return;
 
       if (action === "free") {
+        if (this.selectedUnitIds.size === 0) {
+          this.cancelAllMyOrders();
+          return;
+        }
         this.activeStance = "attack_move";
         this._syncStanceUI();
         const unitIds = [...this.selectedUnitIds];
@@ -1830,6 +1933,10 @@
           this.toggleTacticalMap({ carryKeys: msg.heldMoveKeys });
           return;
         }
+        if (msg.type === "cmd_cancel_all_orders") {
+          this.cancelAllMyOrders();
+          return;
+        }
         if (msg.type === "cmd_radial_open") {
           this.openRadial(Number(msg.screenX) || window.innerWidth * 0.5, Number(msg.screenY) || window.innerHeight * 0.5, Number(msg.worldX) || 480, Number(msg.worldY) || 480);
           return;
@@ -1894,6 +2001,9 @@
         if (e.keyCode === this._getTacticalMapKeyCode()) {
           e.preventDefault();
           this.toggleTacticalMap();
+        } else if (!this.viewOnly && e.keyCode === this._getCancelOrdersKeyCode()) {
+          e.preventDefault();
+          this.cancelAllMyOrders();
         } else if (k === "escape") {
           this.closeRadial();
           if (this.brushMode) { this.brushMode = false; this._syncBrushUI(); }
@@ -1917,8 +2027,6 @@
           this._issueQuickStance("hold");
         } else if (!this.viewOnly && k === "m" && this.view?.phase === "combat") {
           this._issueQuickStance("force_march");
-        } else if (!this.viewOnly && k === "x" && this.view?.phase === "combat") {
-          this._issueQuickStance("free");
         } else if (!this.viewOnly && k === "v") {
           const w = this.screenToWorld(this.pointerScreen.x, this.pointerScreen.y);
           this.openRadial(this.pointerScreen.x, this.pointerScreen.y, w.x, w.y);

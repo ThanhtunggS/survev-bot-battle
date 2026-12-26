@@ -93,6 +93,10 @@ const state = {
   vsTimerInterval: null,
   surrenderVote: null,
   surrenderVoteTimer: null,
+  postMatch: null,
+  postMatchTab: "factions",
+  lastOutcomeGameId: "",
+  outcomeCinematic: { active: false, canContinue: false, timers: [] },
 };
 
 const PROBE_ORDER = ["struct", "probe", "handshake", "token", "input"];
@@ -213,6 +217,9 @@ function navigateTo(target, { wipe = true } = {}) {
     renderDraftScreen();
   } else if (target === "vs-reveal" && state.vsReveal) {
     setBackdrop(state.vsReveal.mapName);
+  } else if (target === "post-match") {
+    setBackdrop(state.postMatch?.room?.mapName || "faction");
+    renderPostMatchHub();
   } else if (target === "profile") {
     renderProfileScreen();
   } else if (target === "armory") {
@@ -536,6 +543,7 @@ function connectPresenceSocket() {
           gameId: msg.room?.match?.gameId || "",
           botsPalette: palette,
           viewOnly: !isCmd,
+          keybinds: state.settings.keybinds || null,
         });
         break;
       }
@@ -545,8 +553,8 @@ function connectPresenceSocket() {
         if (state.screen === "room" && msg.room.mapName !== prevMap) setBackdrop(msg.room.mapName);
         if (state.screen === "commander-battle" && window.CommanderMap) {
           window.CommanderMap.room = state.room;
-        } else if (state.screen === "draft" || state.screen === "vs-reveal") {
-          // Draft & VS Reveal manage their own rendering
+        } else if (state.screen === "draft" || state.screen === "vs-reveal" || state.screen === "post-match" || state.outcomeCinematic.active) {
+          // Draft, VS Reveal, Cinematic & Post-Match Hub manage their own rendering
         } else {
           renderRoom();
         }
@@ -632,32 +640,70 @@ function connectPresenceSocket() {
       case "match_over": {
         await api.stopAllBots();
         const me = getMyCommander();
-        const won = Boolean(me && me.factionId === msg.winningTeamId);
-        sfx.play(won ? "victory" : "defeat");
+        const myFactionId = me?.factionId || 0;
+        const winId = Number(msg.winningTeamId || 0);
+        const won = Boolean(myFactionId && winId && myFactionId === winId);
+        const isLoss = Boolean(myFactionId && winId && myFactionId !== winId);
+        const roomSnap = state.room ? JSON.parse(JSON.stringify(state.room)) : null;
+        const gid = roomSnap?.match?.gameId || `${msg.roomCode || ""}_${Date.now()}`;
+        if (state.lastOutcomeGameId && state.lastOutcomeGameId === gid) {
+          break;
+        }
+        state.lastOutcomeGameId = gid;
+
+        await api.recordMatchResult({ won });
+        await reloadRegistry();
+
+        const durationSec = Number(
+          msg.durationSec
+          || msg.matchSummary?.durationSec
+          || roomSnap?.match?.timeRunning
+          || 0,
+        );
+        const factionStats = Array.isArray(msg.factionStats) ? msg.factionStats : (roomSnap?.match?.factionStats || []);
+        const livingPlayers = Array.isArray(msg.livingPlayers) ? msg.livingPlayers : (roomSnap?.match?.livingPlayers || []);
+        const matchSummary = msg.matchSummary || null;
+        const meta = {
+          myFactionId,
+          myCommanderId: state.settings.commanderId,
+          endReason: msg.endReason || "",
+          fallenGeneralFactionId: msg.fallenGeneralFactionId || 0,
+        };
+
         if (state.room) {
-          await api.recordMatchResult({ won });
-          await reloadRegistry();
           state.room.status = "finished";
           state.room.match = {
             ...(state.room.match || {}),
             over: true,
-            winningTeamId: msg.winningTeamId,
+            winningTeamId: winId,
             endReason: msg.endReason || "",
             fallenGeneralFactionId: msg.fallenGeneralFactionId || 0,
-            factionStats: msg.factionStats || [],
+            factionStats,
+            livingPlayers,
+            matchSummary,
           };
-          const meta = {
-            myFactionId: me?.factionId || 0,
-            endReason: msg.endReason || "",
-            fallenGeneralFactionId: msg.fallenGeneralFactionId || 0,
-          };
-          if (state.screen === "commander-battle" && window.CommanderMap) {
-            window.CommanderMap.showVictory(state.room, msg.winningTeamId, msg.factionStats || [], meta);
-          } else {
-            renderRoom();
-            renderVictoryModal();
-          }
         }
+
+        state.postMatch = {
+          gameId: gid,
+          room: roomSnap,
+          roomCode: msg.roomCode || roomSnap?.code || "",
+          matchType: roomSnap?.matchType || "custom",
+          battleMode: matchSummary?.battleMode || roomSnap?.battleMode || "normal",
+          mapName: matchSummary?.mapName || roomSnap?.mapName || "main",
+          winningTeamId: winId,
+          factionStats,
+          livingPlayers,
+          matchSummary,
+          durationSec,
+          myFactionId,
+          myCommanderId: state.settings.commanderId,
+          won,
+          isLoss,
+          meta,
+        };
+        state.postMatchTab = "factions";
+        startOutcomeCinematic(state.postMatch);
         break;
       }
       case "kicked":
@@ -1199,8 +1245,7 @@ function renderRoom() {
 
   renderCornerArmoryPills();
   renderMatchOverlay();
-  if (r.status === "finished") renderVictoryModal();
-  else $("victory-modal").classList.add("hidden");
+  $("victory-modal")?.classList.add("hidden");
 }
 
 /* ============================================================
@@ -1311,6 +1356,7 @@ function buildDraftBotsPayload() {
       label: botDisplayName(b),
       count: Math.max(0, Math.floor(Number(state.draftCounts[b.id] || 0))),
       botRole: b.botRole || "rl",
+      commanderReady: Boolean(b.commanderReady),
     }))
     .filter((x) => x.count > 0);
 }
@@ -1341,7 +1387,7 @@ function buildAutoLockBots(maxAllowed, isExactQuota) {
   if (presetApplied && presetApplied.length > 0) return presetApplied;
   if (state.bots.length > 0) {
     const b0 = state.bots[0];
-    return [{ id: b0.id, label: botDisplayName(b0), count: Math.max(1, maxAllowed), botRole: b0.botRole || "rl" }];
+    return [{ id: b0.id, label: botDisplayName(b0), count: Math.max(1, maxAllowed), botRole: b0.botRole || "rl", commanderReady: Boolean(b0.commanderReady) }];
   }
   return [];
 }
@@ -1784,31 +1830,419 @@ function renderMatchOverlay() {
 
 function renderVictoryModal() {
   if (!state.room?.match) return;
-  const me = getMyCommander();
-  const winId = state.room.match.winningTeamId;
-  const isWin = Boolean(me && winId && me.factionId === winId);
-  const isLoss = Boolean(me && winId && me.factionId !== winId);
-  const winner = state.room.factions.find((f) => f.id === winId);
-  const card = $("victory-card");
-  if (card) {
-    card.classList.remove("outcome-victory", "outcome-defeat");
-    void card.offsetWidth;
-    card.classList.add(isLoss ? "outcome-defeat" : "outcome-victory");
+  if (state.postMatch) {
+    startOutcomeCinematic(state.postMatch);
   }
-  $("victory-eyebrow").textContent = isLoss ? "THẤT BẠI" : (isWin ? "CHIẾN THẮNG" : "TRẬN ĐẤU KẾT THÚC");
-  $("victory-faction-name").textContent = winner ? `${winner.name} CHIẾN THẮNG!` : "TRẬN ĐẤU KẾT THÚC";
-  $("victory-faction-name").style.color = winner ? winner.color : "#fae39c";
-  if ($("victory-subtitle")) {
-    $("victory-subtitle").textContent = state.room.match.endReason === "general_fallen"
-      ? (isWin ? "ĐÃ TRẢM CHỦ TƯỚNG ĐỐI PHƯƠNG!" : "CHỦ TƯỚNG ĐÃ TỬ TRẬN!")
-      : "";
+}
+
+/* ============================================================
+   MOBA CINEMATIC VICTORY / DEFEAT & DEDICATED POST-MATCH HUB
+   ============================================================ */
+function clearOutcomeTimers() {
+  for (const tid of state.outcomeCinematic.timers) {
+    clearTimeout(tid);
   }
-  const statsByTeam = new Map((state.room.match.factionStats || []).map((s) => [s.teamId, s]));
-  $("victory-table").innerHTML = state.room.factions.map((f) => {
-    const st = statsByTeam.get(f.id) || { alive: 0, total: f.usedBots, kills: 0 };
-    return `<div class="victory-row" style="--f-color:${escapeHtml(f.color)}"><strong>${escapeHtml(f.name)}</strong><span>Sống: ${st.alive}/${st.total} · Kills: ${st.kills}</span></div>`;
+  state.outcomeCinematic.timers = [];
+}
+
+function getEndReasonSubtitle(endReason, isWin, isLoss) {
+  if (endReason === "general_fallen") {
+    return isWin
+      ? "Đã trảm Chủ Tướng đối phương!"
+      : isLoss
+        ? "Chủ Tướng của bạn đã tử trận!"
+        : "Chủ Tướng đã ngã xuống trên chiến trường.";
+  }
+  if (endReason === "surrender") {
+    return isWin ? "Đối phương đã đầu hàng!" : "Phe bạn đã rút lui đầu hàng.";
+  }
+  return isWin
+    ? "Đại quân thống lĩnh toàn bộ chiến trường!"
+    : isLoss
+      ? "Toàn bộ phòng tuyến đã sụp đổ."
+      : "Trận giao tranh đã khép lại.";
+}
+
+function fmtMatchDuration(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function battleModeLabel(mode) {
+  if (mode === "war_general") return "WAR GENERAL";
+  if (mode === "commander") return "COMMANDER";
+  if (mode === "custom") return "CUSTOM";
+  return "NORMAL BATTLE";
+}
+
+function startOutcomeCinematic(snapshot) {
+  if (!snapshot) return;
+  const overlay = $("outcome-cinematic");
+  if (!overlay) {
+    window.CommanderMap?.close();
+    navigateTo("post-match");
+    return;
+  }
+
+  clearOutcomeTimers();
+  closeSurrenderVote();
+  $("cmd-resign-modal")?.classList.add("hidden");
+  $("cmd-victory-modal")?.classList.add("hidden");
+  $("victory-modal")?.classList.add("hidden");
+
+  // Smoothly dim & blur the live game/battlefield underneath while keeping it visible!
+  if (state.screen === "commander-battle" && window.CommanderMap) {
+    window.CommanderMap.beginMatchFadeOut();
+  }
+
+  const winId = Number(snapshot.winningTeamId || 0);
+  const isWin = Boolean(snapshot.won);
+  const isLoss = Boolean(snapshot.isLoss);
+  const winner = snapshot.room?.factions?.find((f) => f.id === winId);
+
+  const crestEl = $("oc-crest-img");
+  const eyebrowEl = $("oc-eyebrow");
+  const titleEl = $("oc-title");
+  const winnerLineEl = $("oc-winner-line");
+  const subEl = $("oc-subtitle");
+  const particlesEl = $("oc-particles");
+
+  if (crestEl) {
+    crestEl.src = isLoss ? "assets/img/crossed-swords.svg" : "assets/img/crown.svg";
+  }
+  if (eyebrowEl) {
+    eyebrowEl.textContent = battleModeLabel(snapshot.battleMode);
+  }
+  if (titleEl) {
+    titleEl.textContent = isLoss ? "THẤT BẠI" : (isWin ? "CHIẾN THẮNG" : "KẾT THÚC");
+  }
+  if (winnerLineEl) {
+    winnerLineEl.textContent = winner ? `${winner.name.toUpperCase()} CHIẾN THẮNG` : "TRẬN ĐẤU KẾT THÚC";
+    winnerLineEl.style.color = winner ? winner.color : "#fae39c";
+  }
+  if (subEl) {
+    subEl.textContent = getEndReasonSubtitle(snapshot.meta?.endReason, isWin, isLoss);
+  }
+  if (particlesEl) {
+    const colors = isLoss
+      ? ["#ef4444", "#b91c1c", "#94a3b8", "#7f1d1d"]
+      : ["#fae39c", "#fbbf24", "#4ef2e4", "#ffffff"];
+    const count = isLoss ? 22 : 30;
+    particlesEl.innerHTML = Array.from({ length: count }, (_, i) => {
+      const left = ((i * 37) + 7) % 100;
+      const size = (isLoss ? 2.5 : 3) + (i % 4) * 1.8;
+      const dur = (isLoss ? 4.4 : 3.4) + (i % 5) * 0.85;
+      const delay = (i * 0.19) % 3.2;
+      const col = colors[i % colors.length];
+      const dx = ((i % 2 === 0 ? 1 : -1) * (16 + (i % 6) * 8));
+      return `<span class="oc-particle ${isLoss ? "fall" : "rise"}" style="left:${left}%;width:${size}px;height:${size}px;background:${col};box-shadow:0 0 10px ${col};animation-duration:${dur}s;animation-delay:${delay}s;--dx:${dx}px"></span>`;
+    }).join("");
+  }
+
+  overlay.classList.remove("hidden", "active", "ready", "exiting", "is-victory", "is-defeat");
+  overlay.classList.add(isLoss ? "is-defeat" : "is-victory");
+  void overlay.offsetWidth;
+  requestAnimationFrame(() => {
+    overlay.classList.add("active");
+  });
+
+  state.outcomeCinematic.active = true;
+  state.outcomeCinematic.canContinue = false;
+
+  // Sync victory/defeat audio with shockwave & crest reveal beat
+  const sfxTimer = setTimeout(() => {
+    if (!state.outcomeCinematic.active) return;
+    sfx.play(isLoss ? "defeat" : "victory");
+  }, 420);
+
+  // Reveal "Click to Continue" gate after animation settles (prevents accidental click while shooting)
+  const readyTimer = setTimeout(() => {
+    if (!state.outcomeCinematic.active) return;
+    state.outcomeCinematic.canContinue = true;
+    overlay.classList.add("ready");
+  }, 1650);
+
+  state.outcomeCinematic.timers.push(sfxTimer, readyTimer);
+}
+
+window.openMatchOutcomeCinematic = (payload) => {
+  const room = payload?.room || state.room;
+  const winId = Number(payload?.winningTeamId || 0);
+  const myFactionId = Number(payload?.meta?.myFactionId || getMyCommander()?.factionId || 0);
+  const won = Boolean(myFactionId && winId && myFactionId === winId);
+  const isLoss = Boolean(myFactionId && winId && myFactionId !== winId);
+  state.postMatch = {
+    gameId: room?.match?.gameId || `local_${Date.now()}`,
+    room: room ? JSON.parse(JSON.stringify(room)) : null,
+    roomCode: room?.code || "",
+    matchType: room?.matchType || "custom",
+    battleMode: room?.battleMode || "normal",
+    mapName: room?.mapName || "main",
+    winningTeamId: winId,
+    factionStats: payload?.factionStats || [],
+    livingPlayers: room?.match?.livingPlayers || [],
+    matchSummary: room?.match?.matchSummary || null,
+    durationSec: Number(room?.match?.timeRunning || 0),
+    myFactionId,
+    myCommanderId: state.settings.commanderId,
+    won,
+    isLoss,
+    meta: payload?.meta || {},
+  };
+  state.postMatchTab = "factions";
+  startOutcomeCinematic(state.postMatch);
+};
+
+function continueFromOutcomeCinematic() {
+  if (!state.outcomeCinematic.active || !state.outcomeCinematic.canContinue) return;
+  state.outcomeCinematic.canContinue = false;
+  state.outcomeCinematic.active = false;
+  clearOutcomeTimers();
+  sfx.play("click");
+
+  const overlay = $("outcome-cinematic");
+  if (overlay) {
+    overlay.classList.remove("ready");
+    overlay.classList.add("exiting");
+  }
+
+  window.CommanderMap?.close();
+  navigateTo("post-match", { wipe: false });
+
+  setTimeout(() => {
+    overlay?.classList.add("hidden");
+    overlay?.classList.remove("active", "exiting", "is-victory", "is-defeat");
+  }, 340);
+}
+
+function buildFallbackCommanders(snapshot) {
+  const out = [];
+  const factions = snapshot.room?.factions || [];
+  const statsByTeam = new Map((snapshot.factionStats || []).map((s) => [s.teamId, s]));
+  for (const f of factions) {
+    const st = statsByTeam.get(f.id) || { alive: 0, total: f.usedBots || 0, kills: 0, damageDealt: 0 };
+    const cmds = f.commanders || [];
+    if (cmds.length === 0) {
+      out.push({
+        teamId: f.id,
+        commanderId: "",
+        commanderName: f.name,
+        hasGeneral: false,
+        generalKills: 0,
+        generalDamage: 0,
+        generalAlive: false,
+        botKills: st.kills || 0,
+        botDamage: st.damageDealt || 0,
+        botsAlive: st.alive || 0,
+        botsTotal: st.total || 0,
+        totalKills: st.kills || 0,
+        totalDamage: st.damageDealt || 0,
+        bestBotName: "",
+        bestBotKills: 0,
+        bestBotDamage: 0,
+      });
+    } else {
+      for (const c of cmds) {
+        const botsCnt = (c.bots || []).reduce((s, b) => s + (b.count || 0), 0);
+        out.push({
+          teamId: f.id,
+          commanderId: c.id,
+          commanderName: c.name,
+          hasGeneral: snapshot.battleMode === "war_general",
+          generalKills: 0,
+          generalDamage: 0,
+          generalAlive: Boolean(st.generalsAlive > 0),
+          botKills: Math.round((st.kills || 0) / cmds.length),
+          botDamage: Math.round((st.damageDealt || 0) / cmds.length),
+          botsAlive: Math.round((st.alive || 0) / cmds.length),
+          botsTotal: botsCnt || Math.round((st.total || 0) / cmds.length),
+          totalKills: Math.round((st.kills || 0) / cmds.length),
+          totalDamage: Math.round((st.damageDealt || 0) / cmds.length),
+          bestBotName: c.bots?.[0]?.label || "",
+          bestBotKills: 0,
+          bestBotDamage: 0,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function renderPostMatchHub() {
+  const snap = state.postMatch;
+  const screen = $("screen-post-match");
+  if (!snap || !screen) return;
+
+  const isWin = Boolean(snap.won);
+  const isLoss = Boolean(snap.isLoss);
+  screen.classList.toggle("is-defeat", isLoss);
+  screen.classList.toggle("is-victory", !isLoss);
+
+  const factions = snap.room?.factions || [];
+  const winId = Number(snap.winningTeamId || 0);
+  const winner = factions.find((f) => f.id === winId);
+  const statsByTeam = new Map((snap.factionStats || []).map((s) => [s.teamId, s]));
+
+  $("pm-crest-img").src = isLoss ? "assets/img/crossed-swords.svg" : "assets/img/crown.svg";
+  $("pm-eyebrow").textContent = `${battleModeLabel(snap.battleMode)} · BÁO CÁO CHIẾN TRƯỜNG`;
+  $("pm-title").textContent = isLoss ? "THẤT BẠI" : (isWin ? "CHIẾN THẮNG" : "KẾT THÚC");
+  const wChip = $("pm-winner-chip");
+  if (wChip) {
+    wChip.textContent = winner ? `🏆 ${winner.name}` : "Kết thúc trận";
+    wChip.style.color = winner ? winner.color : "#fae39c";
+  }
+  $("pm-subtitle").textContent = getEndReasonSubtitle(snap.meta?.endReason, isWin, isLoss);
+
+  const totalKillsAll = (snap.factionStats || []).reduce((s, f) => s + (f.kills || 0), 0);
+  const mapLbl = MAP_LABELS[snap.mapName] || String(snap.mapName || "MAIN").toUpperCase();
+  $("pm-meta-pills").innerHTML = `
+    <span class="pm-meta-pill">Chế độ <strong>${escapeHtml(battleModeLabel(snap.battleMode))}</strong></span>
+    <span class="pm-meta-pill">Bản đồ <strong>${escapeHtml(mapLbl)}</strong></span>
+    <span class="pm-meta-pill">Thời gian <strong>${fmtMatchDuration(snap.durationSec)}</strong></span>
+    <span class="pm-meta-pill">Tổng hạ gục <strong>${totalKillsAll}</strong></span>
+  `;
+
+  const commanders = Array.isArray(snap.matchSummary?.commanders) && snap.matchSummary.commanders.length > 0
+    ? snap.matchSummary.commanders
+    : buildFallbackCommanders(snap);
+  const topUnits = Array.isArray(snap.matchSummary?.topUnits) && snap.matchSummary.topUnits.length > 0
+    ? snap.matchSummary.topUnits
+    : (snap.livingPlayers || []).slice(0, 10).map((p) => ({
+      id: p.id,
+      name: p.name,
+      botLabel: p.botLabel || (p.isWarGeneral ? "Chủ Tướng" : p.name),
+      teamId: p.teamId,
+      commanderId: p.commanderId || "",
+      commanderName: p.commanderName || "",
+      isWarGeneral: Boolean(p.isWarGeneral),
+      kills: p.kills || 0,
+      damageDealt: 0,
+      damageTaken: 0,
+      timeAlive: snap.durationSec || 0,
+      dead: false,
+      weapon: p.weapon || "fists",
+    })).sort((a, b) => b.kills - a.kills);
+
+  const myStat = statsByTeam.get(snap.myFactionId) || null;
+  const myCmd = commanders.find((c) => c.commanderId === snap.myCommanderId) || null;
+  const scoreParts = factions.map((f) => `${statsByTeam.get(f.id)?.kills ?? 0}`).join(" : ");
+  const mvp = topUnits[0] || null;
+
+  const myGenStat = snap.battleMode === "war_general" && myStat && typeof myStat.generalsTotal === "number"
+    ? (myStat.generalsAlive > 0 ? "Sống sót" : "Tử trận")
+    : `${myStat?.alive ?? 0}/${myStat?.total ?? 0}`;
+  const kpi4Label = snap.battleMode === "war_general" ? "Chủ Tướng Phe Bạn" : "Quân Số Sống Sót";
+  const kpi4Sub = snap.battleMode === "war_general"
+    ? (myStat && myStat.generalsAlive > 0
+      ? `Chủ tướng hạ ${myCmd?.generalKills ?? 0} địch`
+      : "Tướng đã ngã xuống")
+    : `Phe bạn còn ${myStat?.alive ?? 0} đơn vị`;
+
+  $("pm-kpi-strip").innerHTML = `
+    <div class="pm-kpi-card" style="--k-accent:rgba(250,227,156,0.65)">
+      <span class="pm-kpi-label">Tỉ Số Hạ Gục Phe</span>
+      <span class="pm-kpi-value">${escapeHtml(scoreParts || String(totalKillsAll))}</span>
+      <span class="pm-kpi-sub">${factions.map((f) => escapeHtml(f.name)).join(" vs ")}</span>
+    </div>
+    <div class="pm-kpi-card" style="--k-accent:rgba(78,242,228,0.65)">
+      <span class="pm-kpi-label">Thành Tích Của Bạn</span>
+      <span class="pm-kpi-value">${myCmd ? myCmd.totalKills : (myStat?.kills ?? 0)} Kills</span>
+      <span class="pm-kpi-sub">Sát thương: ${(myCmd ? myCmd.totalDamage : (myStat?.damageDealt ?? 0)).toLocaleString("vi-VN")} DMG</span>
+    </div>
+    <div class="pm-kpi-card" style="--k-accent:rgba(251,191,36,0.8)">
+      <span class="pm-kpi-label">MVP Trận Đấu</span>
+      <span class="pm-kpi-value">${mvp ? escapeHtml(mvp.isWarGeneral ? `${mvp.name}` : (mvp.botLabel || mvp.name)) : "—"}</span>
+      <span class="pm-kpi-sub">${mvp ? `${mvp.kills} Kills · ${(mvp.damageDealt || 0).toLocaleString("vi-VN")} DMG` : "Chưa có dữ liệu"}</span>
+    </div>
+    <div class="pm-kpi-card" style="--k-accent:${isLoss ? "rgba(239,68,68,0.75)" : "rgba(52,211,153,0.75)"}">
+      <span class="pm-kpi-label">${kpi4Label}</span>
+      <span class="pm-kpi-value">${escapeHtml(myGenStat)}</span>
+      <span class="pm-kpi-sub">${escapeHtml(kpi4Sub)}</span>
+    </div>
+  `;
+
+  // Factions scoreboard tab
+  const maxCmdDmg = Math.max(100, ...commanders.map((c) => c.totalDamage || 0));
+  $("pm-factions-grid").innerHTML = factions.map((f) => {
+    const st = statsByTeam.get(f.id) || { alive: 0, total: f.usedBots || 0, kills: 0, damageDealt: 0 };
+    const fIsWin = f.id === winId;
+    const fCmds = commanders.filter((c) => c.teamId === f.id);
+    const dmgTotal = st.damageDealt ?? fCmds.reduce((s, c) => s + (c.totalDamage || 0), 0);
+    const rowsHtml = fCmds.map((c) => {
+      const isMe = c.commanderId && c.commanderId === snap.myCommanderId;
+      const pct = Math.max(3, Math.min(100, Math.round(((c.totalDamage || 0) / maxCmdDmg) * 100)));
+      const genLine = c.hasGeneral
+        ? `<span>👑 Tướng: <strong>${c.generalKills}K</strong> (${c.generalAlive ? "Sống" : "Tử trận"})</span>`
+        : "";
+      const bestLine = c.bestBotName
+        ? `Bot nổi bật: ${escapeHtml(c.bestBotName)} (${c.bestBotKills} Kills)`
+        : "";
+      return `<div class="pm-cmd-row${isMe ? " is-me" : ""}">
+        <div class="pm-cmd-top">
+          <span class="pm-cmd-name">${escapeHtml(c.commanderName)}${isMe ? `<span class="me-tag">BẠN</span>` : ""}</span>
+          <div class="pm-cmd-stats">
+            ${genLine}
+            <span>Bot: <strong>${c.botsAlive}/${c.botsTotal}</strong></span>
+            <span>Kills: <strong>${c.totalKills}</strong></span>
+            <span>DMG: <strong>${(c.totalDamage || 0).toLocaleString("vi-VN")}</strong></span>
+          </div>
+        </div>
+        <div class="pm-dmg-bar-track"><div class="pm-dmg-bar-fill" style="width:${pct}%"></div></div>
+        <div class="pm-cmd-sub"><span>${bestLine}</span><span>Hạ gục bởi Bot: ${c.botKills}</span></div>
+      </div>`;
+    }).join("");
+    return `<div class="pm-faction-card${fIsWin ? " winner" : ""}" style="--f-color:${escapeHtml(f.color)}">
+      <div class="pm-fc-head">
+        <div class="pm-fc-title">
+          <span>${escapeHtml(f.name)}</span>
+          <span class="pm-fc-badge${fIsWin ? "" : " lost"}">${fIsWin ? "CHIẾN THẮNG" : "THẤT BẠI"}</span>
+        </div>
+        <div class="pm-fc-totals">Sống ${st.alive}/${st.total} · ${st.kills} Kills · ${dmgTotal.toLocaleString("vi-VN")} DMG</div>
+      </div>
+      <div class="pm-cmd-list">${rowsHtml || `<div class="muted">Không có dữ liệu chỉ huy.</div>`}</div>
+    </div>`;
   }).join("");
-  $("victory-modal").classList.remove("hidden");
+
+  // MVP Top Units tab
+  const factionColorMap = new Map(factions.map((f) => [f.id, f.color]));
+  const mvpRows = topUnits.map((u, idx) => {
+    const rankCls = idx === 0 ? "r1" : idx === 1 ? "r2" : idx === 2 ? "r3" : "";
+    const rankTxt = idx === 0 ? "#1 MVP" : `#${idx + 1}`;
+    const fColor = factionColorMap.get(u.teamId) || FACTION_COLORS[(u.teamId - 1) % FACTION_COLORS.length] || "#4ef2e4";
+    return `<div class="pm-mvp-row" style="--f-color:${escapeHtml(fColor)}">
+      <span class="pm-rank-pill ${rankCls}">${rankTxt}</span>
+      <div class="pm-unit-name">
+        <span>${escapeHtml(u.isWarGeneral ? u.name : (u.botLabel || u.name))}</span>
+        ${u.isWarGeneral ? `<span class="pm-unit-tag">👑 CHỦ TƯỚNG</span>` : ""}
+      </div>
+      <span class="muted">${escapeHtml(u.commanderName || "—")}</span>
+      <strong>${u.kills} Kills</strong>
+      <span>${(u.damageDealt || 0).toLocaleString("vi-VN")} DMG</span>
+      <span>${fmtMatchDuration(u.timeAlive)}</span>
+      <span class="pm-status-pill${u.dead ? " dead" : ""}">${u.dead ? "Đã ngã" : "Sống"}</span>
+    </div>`;
+  }).join("");
+  $("pm-mvp-list").innerHTML = `
+    <div class="pm-mvp-row head">
+      <span>Hạng</span>
+      <span>Chiến Binh</span>
+      <span>Chỉ Huy</span>
+      <span>Hạ Gục</span>
+      <span>Sát Thương</span>
+      <span>Sinh Tồn</span>
+      <span>Trạng Thái</span>
+    </div>
+    ${mvpRows || `<div class="muted" style="padding:16px;">Chưa có dữ liệu đơn vị nổi bật.</div>`}
+  `;
+
+  // Sync active tab
+  document.querySelectorAll(".pm-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.pmTab === state.postMatchTab);
+  });
+  $("pm-panel-factions")?.classList.toggle("hidden", state.postMatchTab !== "factions");
+  $("pm-panel-mvp")?.classList.toggle("hidden", state.postMatchTab !== "mvp");
 }
 
 /* ============================================================
@@ -2038,7 +2472,7 @@ function applyPresetToQuota(quota, presetId = state.settings.activePresetId) {
   }
   return dist.map((x) => {
     const bot = state.bots.find((b) => b.id === x.botId);
-    return { id: bot.id, label: botDisplayName(bot), count: x.count, botRole: bot.botRole || "rl" };
+    return { id: bot.id, label: botDisplayName(bot), count: x.count, botRole: bot.botRole || "rl", commanderReady: Boolean(bot.commanderReady) };
   });
 }
 
@@ -2393,10 +2827,10 @@ function bindEvents() {
     EquipLastWeap: { type: 1, code: 81 }, StowWeapons: { type: 1, code: 69 }, SwapWeapSlots: { type: 1, code: 84 },
     EquipNextWeap: { type: 3, code: 1 }, EquipPrevWeap: { type: 3, code: -1 },
     UseBandage: { type: 1, code: 55 }, UseHealthKit: { type: 1, code: 56 }, UseSoda: { type: 1, code: 57 }, UsePainkiller: { type: 1, code: 48 },
-    CommandMenu: { type: 2, code: 2 }, TacticalMap: { type: 1, code: 71 }, EmoteMenu: { type: 1, code: 67 },
+    CommandMenu: { type: 2, code: 2 }, TacticalMap: { type: 1, code: 71 }, CancelOrders: { type: 1, code: 90 }, EmoteMenu: { type: 1, code: 67 },
   };
   const KB_GROUPS = [
-    { title: "Chỉ huy & Bản đồ (BotBattle)", items: [["CommandMenu", "Menu Điều Phối Quân (5 Lệnh)"], ["TacticalMap", "Bản Đồ Chiến Thuật RTS"], ["EmoteMenu", "Biểu Cảm (Emote)"]] },
+    { title: "Chỉ huy & Bản đồ (BotBattle)", items: [["CommandMenu", "Menu Điều Phối Quân (5 Lệnh)"], ["TacticalMap", "Bản Đồ Chiến Thuật RTS"], ["CancelOrders", "Dừng Lệnh Chỉ Thị (Tất cả Bot)"], ["EmoteMenu", "Biểu Cảm (Emote)"]] },
     { title: "Di chuyển", items: [["MoveUp", "Đi Lên"], ["MoveDown", "Đi Xuống"], ["MoveLeft", "Đi Trái"], ["MoveRight", "Đi Phải"]] },
     { title: "Chiến đấu", items: [["Fire", "Bắn"], ["Reload", "Nạp Đạn"], ["Interact", "Tương Tác / Nhặt / Cứu"], ["Cancel", "Hủy Dùng Đồ"]] },
     { title: "Vũ khí", items: [["EquipPrimary", "Vũ khí 1"], ["EquipSecondary", "Vũ khí 2"], ["EquipMelee", "Cận chiến"], ["EquipThrowable", "Lựu đạn"], ["EquipLastWeap", "Súng trước đó"], ["SwapWeapSlots", "Đảo ô súng"], ["StowWeapons", "Cất vũ khí"], ["EquipNextWeap", "Súng kế tiếp"], ["EquipPrevWeap", "Súng lùi lại"]] },
@@ -2804,6 +3238,57 @@ function bindEvents() {
   $("btn-sv-yes")?.addEventListener("click", () => sendWs({ type: "surrender_vote", agree: true }));
   $("btn-sv-no")?.addEventListener("click", () => sendWs({ type: "surrender_vote", agree: false }));
 
+  // Cinematic Click-to-Continue Gate & Dedicated Post-Match Stats Hub
+  $("outcome-cinematic")?.addEventListener("click", () => continueFromOutcomeCinematic());
+  window.addEventListener("keydown", (e) => {
+    if (state.outcomeCinematic.active && state.outcomeCinematic.canContinue && (e.key === " " || e.key === "Enter")) {
+      e.preventDefault();
+      continueFromOutcomeCinematic();
+    }
+  });
+  document.querySelectorAll(".pm-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.postMatchTab = btn.dataset.pmTab || "factions";
+      sfx.play("click");
+      document.querySelectorAll(".pm-tab").forEach((b) => b.classList.toggle("active", b === btn));
+      $("pm-panel-factions")?.classList.toggle("hidden", state.postMatchTab !== "factions");
+      $("pm-panel-mvp")?.classList.toggle("hidden", state.postMatchTab !== "mvp");
+    });
+  });
+  $("btn-pm-return-lobby")?.addEventListener("click", async () => {
+    const snap = state.postMatch;
+    const roomCode = snap?.roomCode || state.room?.code || "";
+    const wasMatchmade = (snap?.matchType || state.room?.matchType) === "ranked" || (snap?.matchType || state.room?.matchType) === "casual";
+    await api.stopAllBots();
+    window.CommanderMap?.close();
+    sendWs({ type: "return_to_waiting_room", roomCode });
+    state.postMatch = null;
+    if (wasMatchmade) {
+      state.room = null;
+      navigateTo("ranked");
+      renderRankedScreen();
+    } else if (state.room) {
+      navigateTo("room");
+      renderRoom();
+    } else {
+      navigateTo("home");
+    }
+  });
+  $("btn-pm-leave-party")?.addEventListener("click", async () => {
+    const snap = state.postMatch;
+    await api.stopAllBots();
+    window.CommanderMap?.close();
+    if (state.party) {
+      leaveCurrentParty();
+    }
+    if (state.room || snap?.roomCode) {
+      sendWs({ type: "leave_room" });
+      state.room = null;
+    }
+    state.postMatch = null;
+    navigateTo("home");
+  });
+
   // Armory & Per-Bot Config & Confirmed Delete
   $("btn-armory-back").addEventListener("click", () => navigateTo(state.returnScreen === "room" && !state.room ? "home" : state.returnScreen));
   $("btn-armory-bot-settings").addEventListener("click", () => openBotStudioFrom("armory"));
@@ -2942,6 +3427,7 @@ function bindEvents() {
       label: botDisplayName(b),
       count: state.pickerCounts[b.id] || 0,
       botRole: b.botRole || "rl",
+      commanderReady: Boolean(b.commanderReady),
     })).filter((x) => x.count > 0);
     if (state.pickerMode === "ranked") {
       const sum = bots.reduce((s, x) => s + x.count, 0);
@@ -3056,12 +3542,22 @@ function bindEvents() {
         toast("KHAI CHIẾN! Sương mù chiến tranh đã kích hoạt.", "ok");
       }
     },
-    onIssueOrder: async ({ unitIds, order, unitOrders }) => {
+    onIssueOrder: async ({ unitIds, order, unitOrders, cancelAll = false }) => {
       sfx.play("click");
       // 1. Instant local delivery (<1ms stdin NDJSON to running bots)
-      await api.sendCommanderOrder({ unitIds, order, unitOrders });
-      // 2. Server sync so teammates see movement arrows & individual formation targets
-      sendWs({ type: "commander_order", botUnitIds: unitIds, order, unitOrders });
+      if (cancelAll) {
+        await api.sendCommanderOrder({ unitIds: "all", order: order || { orderId: Date.now(), stance: "free" } });
+      } else {
+        await api.sendCommanderOrder({ unitIds, order, unitOrders });
+      }
+      // 2. Server sync so teammates see arrows & Server Auto-Steer drives/releases v1 bots immediately
+      sendWs({
+        type: "commander_order",
+        botUnitIds: Array.isArray(unitIds) ? unitIds : [],
+        cancelAll: Boolean(cancelAll),
+        order,
+        unitOrders,
+      });
     },
     onRequestSpectate: async (playerId = 0) => {
       if (!state.room) return { ok: false, error: "no_room" };

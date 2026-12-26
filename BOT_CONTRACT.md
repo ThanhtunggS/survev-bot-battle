@@ -70,9 +70,12 @@ args = parser.parse_args()
 ### Rust / C++ / Go
 Chỉ cần biên dịch ra binary (`.exe` trên Windows hoặc binary Linux) rồi trỏ `command` trong `botbattle.json` tới `"./my_bot --ws {ws} --token {token} --name {name}"`.
 
-## 4. Chuẩn Điều Khiển Commander Mode (`BOT_CONTRACT` v2 — Tùy chọn)
+## 4. Chuẩn Nhận Mục Tiêu Chỉ Huy (`BOT_CONTRACT` v2 — Commander & War General)
 
-Trong **Commander Mode**, bot vẫn **tương thích 100%** ở pha Dàn Trận 2 phút (server tự đặt vị trí đội hình). Để bot nghe thêm lệnh điều hướng RTS bằng chuột trong giao tranh mà **không cần sửa giao thức Survev v1029**, thêm cờ vào `botbattle.json`:
+> **Nguyên tắc công bằng:** Server và ứng dụng **KHÔNG BAO GIỜ lái hộ hay né vật cản thay cho bot**. Khi người chơi ra lệnh (hoặc nhấn phím **`Z`** để dừng lệnh chỉ thị), ứng dụng chỉ **gửi mục tiêu chiến thuật `{stance, x, y, radius}`** xuống `stdin` của bot. Toàn bộ việc tìm đường (navigation), né tường, mở cửa, đập vật cản và quyết định chiến đấu hoàn toàn thuộc năng lực của chính bot đó!
+
+- Bot v1 chưa cài đọc `stdin` vẫn vào trận bình thường (hiển thị nhãn **`AUTO AI`** và tự đánh 100% theo thuật toán gốc).
+- Để bot của bạn (Python, C++, Rust, Go, JS...) nhận mục tiêu từ Chỉ huy / War General mà **không cần sửa giao thức Survev v1029**, thêm cờ vào `botbattle.json`:
 
 ```json
 {
