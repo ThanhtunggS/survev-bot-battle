@@ -79,6 +79,20 @@ const state = {
   currentBgUrl: "assets/bg/faction.webp",
   queueTimerId: null,
   profileFrame: "gold",
+  matchCheck: null,
+  matchCheckRaf: null,
+  matchCheckLastSec: -1,
+  draft: null,
+  draftRoomCode: "",
+  draftCounts: {},
+  draftTimerInterval: null,
+  draftSyncDebounce: null,
+  draftAutoLocked: false,
+  draftLastTickSec: -1,
+  vsReveal: null,
+  vsTimerInterval: null,
+  surrenderVote: null,
+  surrenderVoteTimer: null,
 };
 
 const PROBE_ORDER = ["struct", "probe", "handshake", "token", "input"];
@@ -193,6 +207,12 @@ function navigateTo(target, { wipe = true } = {}) {
     renderRankedScreen();
   } else if (target === "room" && state.room) {
     setBackdrop(state.room.mapName);
+    renderCornerArmoryPills();
+  } else if (target === "draft" && state.draft) {
+    setBackdrop(state.draft.mapName);
+    renderDraftScreen();
+  } else if (target === "vs-reveal" && state.vsReveal) {
+    setBackdrop(state.vsReveal.mapName);
   } else if (target === "profile") {
     renderProfileScreen();
   } else if (target === "armory") {
@@ -308,6 +328,21 @@ function updateProfileAndBadges() {
 
   const lamp = $("server-lamp");
   lamp.classList.toggle("online", state.serverOnline);
+  renderCornerArmoryPills();
+}
+
+function renderCornerArmoryPills() {
+  const count = state.bots.length;
+  const chipsHtml = count > 0
+    ? state.bots.slice(0, 3).map((b) => `<span class="cap-chip">${escapeHtml(botDisplayName(b))}</span>`).join("") +
+      (count > 3 ? `<span class="cap-chip">+${count - 3}</span>` : "")
+    : `<span class="cap-chip empty">Chưa có bot</span>`;
+  for (const prefix of ["ranked", "room"]) {
+    const cntEl = $(`${prefix}-armory-count`);
+    const chEl = $(`${prefix}-armory-chips`);
+    if (cntEl) cntEl.textContent = String(count);
+    if (chEl) chEl.innerHTML = chipsHtml;
+  }
   $("server-lamp-text").textContent = state.serverOnline ? "Online" : "Offline";
 }
 
@@ -319,6 +354,8 @@ function sendWs(payload) {
     state.presenceWs.send(JSON.stringify(payload));
   }
 }
+
+let presenceReconnectTimer = null;
 
 function connectPresenceSocket() {
   if (!state.serverOnline) return;
@@ -333,13 +370,27 @@ function connectPresenceSocket() {
     try { state.presenceWs.close(); } catch { /* ignore */ }
     state.presenceWs = null;
   }
+  if (presenceReconnectTimer) {
+    clearTimeout(presenceReconnectTimer);
+    presenceReconnectTimer = null;
+  }
   state.presenceWsUrl = targetUrl;
   const ws = new WebSocket(targetUrl);
   state.presenceWs = ws;
 
   ws.addEventListener("open", () => {
+    if (presenceReconnectTimer) {
+      clearTimeout(presenceReconnectTimer);
+      presenceReconnectTimer = null;
+    }
     sendIdentify();
-    if (state.room && state.screen === "room") {
+    if (state.room && state.screen === "commander-battle") {
+      sendWs({
+        type: "reattach_room",
+        roomCode: state.room.code,
+        commanderId: state.settings.commanderId,
+      });
+    } else if (state.room && state.screen === "room") {
       sendWs({
         type: "join_room",
         roomCode: state.room.code,
@@ -405,7 +456,63 @@ function connectPresenceSocket() {
           state.room = null;
         }
         break;
+      case "match_check_start":
+        openMatchCheck(msg);
+        break;
+      case "match_check_update":
+        updateMatchCheck(msg);
+        break;
+      case "match_check_cancelled":
+        closeMatchCheck();
+        if (msg.requeued) {
+          toast(
+            msg.reason === "timeout"
+              ? "Đối thủ hết giờ xác nhận — đã đưa bạn về đầu hàng chờ!"
+              : "Có người từ chối — đã đưa bạn về đầu hàng chờ!",
+            "",
+          );
+        } else if (msg.reason === "timeout") {
+          toast("Đã hết 10 giây xác nhận trận đấu.", "err");
+        } else if (msg.reason === "declined") {
+          toast("Đã hủy trận đấu.", "");
+        }
+        break;
+      case "draft_state":
+        closeMatchCheck();
+        openOrUpdateDraft(msg.draft);
+        break;
+      case "draft_chat":
+        appendDraftChatLine(`[${msg.from}]: ${msg.text}`);
+        break;
+      case "draft_reveal":
+        closeMatchCheck();
+        stopDraftTimer();
+        openVsReveal(msg);
+        break;
+      case "draft_cancelled":
+        stopDraftTimer();
+        closeVsReveal();
+        state.draft = null;
+        state.draftRoomCode = "";
+        if (msg.reason === "player_left") {
+          toast("Có chỉ huy rời khỏi khâu chọn quân — trận đã hủy.", "err");
+        } else if (msg.reason === "draft_timeout") {
+          toast("Hết thời gian chọn quân — vẫn còn người chưa chọn bot.", "err");
+        } else {
+          toast(`Khâu chọn quân bị hủy (${msg.reason}).`, "err");
+        }
+        if (msg.returnTo === "room" && state.room) {
+          navigateTo("room");
+          renderRoom();
+        } else {
+          state.room = null;
+          navigateTo("ranked");
+        }
+        break;
       case "match_found": {
+        closeMatchCheck();
+        stopDraftTimer();
+        closeVsReveal();
         sfx.play("start");
         state.room = msg.room;
         const isCmd = msg.battleMode === "commander" || msg.room?.battleMode === "commander";
@@ -436,6 +543,8 @@ function connectPresenceSocket() {
         if (state.screen === "room" && msg.room.mapName !== prevMap) setBackdrop(msg.room.mapName);
         if (state.screen === "commander-battle" && window.CommanderMap) {
           window.CommanderMap.room = state.room;
+        } else if (state.screen === "draft" || state.screen === "vs-reveal") {
+          // Draft & VS Reveal manage their own rendering
         } else {
           renderRoom();
         }
@@ -445,6 +554,12 @@ function connectPresenceSocket() {
         appendChatLine(`[${msg.from}]: ${msg.text}`);
         break;
       case "match_start": {
+        closeMatchCheck();
+        stopDraftTimer();
+        closeVsReveal();
+        state.draft = null;
+        state.draftRoomCode = "";
+        if (msg.room) state.room = msg.room;
         sfx.play("start");
         const isCmd = msg.battleMode === "commander" || state.room?.battleMode === "commander";
         if (state.room) {
@@ -488,7 +603,9 @@ function connectPresenceSocket() {
         }
         break;
       case "commander_order_local":
-        if (msg.order && msg.botUnitIds?.length) {
+        if (Array.isArray(msg.unitOrders) && msg.unitOrders.length > 0) {
+          await api.sendCommanderOrder({ unitOrders: msg.unitOrders });
+        } else if (msg.order && msg.botUnitIds?.length) {
           await api.sendCommanderOrder({ unitIds: msg.botUnitIds, order: msg.order });
         }
         break;
@@ -506,6 +623,7 @@ function connectPresenceSocket() {
         break;
       case "match_over":
         sfx.play("victory");
+        await api.stopAllBots();
         if (state.room) {
           const me = getMyCommander();
           const won = Boolean(me && me.factionId === msg.winningTeamId);
@@ -531,6 +649,38 @@ function connectPresenceSocket() {
         state.room = null;
         navigateTo("home");
         break;
+      case "surrender_vote_update":
+        openOrUpdateSurrenderVote(msg);
+        break;
+      case "surrender_vote_result":
+        closeSurrenderVote();
+        if (msg.passed) {
+          toast(`Biểu quyết đầu hàng thông qua (${msg.yesCount}/${msg.total})!`, "");
+        } else if (msg.reason === "timeout") {
+          toast(`Hết giờ bỏ phiếu đầu hàng (${msg.yesCount}/${msg.required} cần thiết).`, "");
+        } else {
+          toast(`Đồng đội đã từ chối đầu hàng (${msg.yesCount}/${msg.required} cần thiết).`, "");
+        }
+        break;
+      case "faction_surrendered": {
+        closeSurrenderVote();
+        $("cmd-resign-modal")?.classList.add("hidden");
+        await api.stopAllBots();
+        window.CommanderMap?.close();
+        await api.recordMatchResult({ won: false });
+        await reloadRegistry();
+        toast("Phe bạn đã đầu hàng — toàn bộ bot đã rút khỏi trận!", "");
+        if (msg.returnTo === "room") {
+          if (msg.room) state.room = msg.room;
+          navigateTo("room");
+          renderRoom();
+        } else {
+          state.room = null;
+          navigateTo("ranked");
+          renderRankedScreen();
+        }
+        break;
+      }
       case "error": {
         const errMap = {
           room_not_found: "Không tìm thấy phòng đấu.",
@@ -538,11 +688,20 @@ function connectPresenceSocket() {
           leader_only: "Chỉ đội trưởng mới bắt đầu tìm trận được.",
           faction_bot_cap_exceeded: `Vượt giới hạn bot của phe (tối đa ${msg.maxAllowed ?? 0}).`,
           need_at_least_two_factions_with_bots: "Cần ít nhất 2 phe có bot để bắt đầu.",
+          need_at_least_two_factions: "Cần ít nhất 2 phe có người chơi để bắt đầu.",
+          need_at_least_one_bot: "Hãy chọn ít nhất 1 bot trước khi khóa đội hình.",
+          already_locked: "Đội hình của bạn đã được khóa.",
+          not_in_draft: "Phòng hiện không ở khâu chọn quân.",
+          check_not_found: "Lượt xác nhận trận đấu đã hết hạn.",
           commanders_not_ready: "Vẫn còn người chơi chưa Sẵn sàng.",
           members_not_ready: "Vẫn còn đồng đội chưa Sẵn sàng.",
-          incomplete_bot_squad: "Hãy sắp xếp đủ số bot theo quota trước khi tìm trận.",
+          incomplete_bot_squad: `Hãy chọn đủ đúng ${msg.required ?? ""} bot theo quota để khóa đội hình.`.trim(),
           party_full: "Tổ đội đã đủ 5 người.",
           match_in_progress: "Trận đấu đang diễn ra.",
+          surrender_cooldown: `Cần chờ ${msg.remainingSec ?? 120}s nữa mới có thể mở bỏ phiếu đầu hàng lại.`,
+          surrender_vote_active: "Phe bạn đang có một cuộc bỏ phiếu đầu hàng.",
+          already_surrendered: "Phe bạn đã đầu hàng rồi.",
+          teammate_in_match: "Đồng đội vẫn đang trong trận đấu — hãy chờ đồng đội xong trận.",
         };
         toast(errMap[msg.error] || `Lỗi: ${msg.error}`, "err");
         break;
@@ -553,9 +712,19 @@ function connectPresenceSocket() {
   ws.addEventListener("close", () => {
     if (state.presenceWs === ws) {
       state.presenceWs = null;
-      state.party = null;
-      syncQueueTimer();
-      if (state.screen === "ranked") renderRankedScreen();
+      if (state.screen !== "commander-battle") {
+        state.party = null;
+        syncQueueTimer();
+        if (state.screen === "ranked") renderRankedScreen();
+      }
+      if (state.serverOnline && !presenceReconnectTimer) {
+        presenceReconnectTimer = setTimeout(() => {
+          presenceReconnectTimer = null;
+          if (state.serverOnline && !state.presenceWs) {
+            connectPresenceSocket();
+          }
+        }, 1500);
+      }
     }
   });
 }
@@ -694,18 +863,15 @@ function renderRankedScreen() {
     const m = members[i];
     if (m) {
       const isMe = m.id === state.settings.commanderId;
-      const botLines = m.bots?.length
-        ? m.bots.map((b) => `${escapeHtml(b.label)} ×${b.count}`).join("<br>")
-        : `<span class="muted">Chưa sắp xếp bot</span>`;
       cells.push(`
         <div class="party-slot occupied ${isMe ? "me" : ""}">
-          <div class="avt-frame frame-${escapeHtml(m.frame || "gold")}" style="width:68px;height:68px;">
+          <div class="avt-frame frame-${escapeHtml(m.frame || "gold")}" style="width:74px;height:74px;">
             <div class="commander-avatar">${renderAvatarHtml(m.avatar, m.name)}</div>
           </div>
+          ${m.inMatch ? `<div class="badge-playing">● ĐANG CHƠI</div>` : ""}
           <div class="slot-name">${escapeHtml(m.name)} ${isMe ? "(Bạn)" : ""}</div>
-          <div>${m.isLeader ? `<span class="badge-host">ĐỘI TRƯỞNG</span>` : m.ready ? `<span class="badge-ready">SẴN SÀNG</span>` : `<span class="badge-wait">ĐANG CHỌN</span>`}</div>
+          <div>${m.isLeader ? `<span class="badge-host">ĐỘI TRƯỞNG</span>` : m.ready ? `<span class="badge-ready">SẴN SÀNG</span>` : `<span class="badge-wait">ĐANG CHỜ</span>`}</div>
           <div class="slot-quota-tag">${quota} BOT</div>
-          <div class="slot-squad-mini">${botLines}</div>
         </div>`);
     } else {
       cells.push(`
@@ -735,16 +901,21 @@ function renderRankedScreen() {
     findBtn.textContent = "ĐANG TÌM...";
     findBtn.disabled = true;
     $("ranked-cta-note").textContent = "Đang tự động ghép đội 60 vs 60";
+  } else if (state.party?.anyMemberInMatch && me?.isLeader) {
+    findBtn.textContent = "ĐỒNG ĐỘI ĐANG CHƠI";
+    findBtn.disabled = true;
+    $("ranked-cta-note").textContent = "Chờ đồng đội hoàn thành trận đấu để tìm trận tiếp";
   } else if (me?.isLeader) {
     findBtn.textContent = "TÌM TRẬN";
     findBtn.disabled = false;
-    $("ranked-cta-note").textContent = `Tổng phe: 60 bot (${quota} bot/người) · Tự động ghép ngẫu nhiên`;
+    $("ranked-cta-note").textContent = "Tìm xong sẽ vào Khâu Chọn Quân (45s)";
   } else {
     findBtn.textContent = me?.ready ? "HỦY SẴN SÀNG" : "SẴN SÀNG";
     findBtn.disabled = false;
-    $("ranked-cta-note").textContent = me?.ready ? "Chờ đội trưởng bấm Tìm trận" : "Chọn đội hình rồi bấm Sẵn sàng";
+    $("ranked-cta-note").textContent = me?.ready ? "Chờ đội trưởng bấm Tìm trận" : "Bấm Sẵn sàng để vào hàng chờ";
   }
 
+  renderCornerArmoryPills();
   renderRankedFriends();
 }
 
@@ -939,7 +1110,7 @@ function renderRoom() {
   $("room-code-display").textContent = r.code;
   $("room-title-display").textContent = r.title;
   const modeLabel = r.battleMode === "commander" ? "COMMANDER RTS" : "AUTO BATTLE";
-  $("room-meta-display").textContent = `${modeLabel} · ${MAP_LABELS[r.mapName] || r.mapName} (${MAP_SIZE_LABELS[r.mapSize || "large"]}) · ${r.factionCount} PHE · MAX ${r.maxBotsPerFaction} BOT/PHE · TỔNG ${r.totalBots}/${MAX_ROOM_BOTS}`;
+  $("room-meta-display").textContent = `${modeLabel} · ${MAP_LABELS[r.mapName] || r.mapName} (${MAP_SIZE_LABELS[r.mapSize || "large"]}) · ${r.factionCount} PHE · MAX ${r.maxBotsPerFaction} BOT/PHE`;
   $("room-host-controls").classList.toggle("hidden", !isHost || r.matchType === "ranked" || r.matchType === "casual");
   if ($("room-battle-mode-select")) $("room-battle-mode-select").value = r.battleMode || "normal";
   $("room-map-select").value = r.mapName;
@@ -954,37 +1125,39 @@ function renderRoom() {
     if (me.isHost) {
       cta.classList.add("gold");
       cta.textContent = r.status === "in_match" ? "ĐANG CHIẾN ĐẤU" : "KHAI CHIẾN";
-      cta.disabled = r.status === "in_match" || r.status === "starting";
-      note.textContent = `Tổng bot: ${r.totalBots}/${MAX_ROOM_BOTS}`;
+      cta.disabled = r.status === "in_match" || r.status === "starting" || r.status === "drafting" || r.status === "revealing";
+      note.textContent = `${r.playerCount} chỉ huy · Vào Khâu Chọn Quân (45s) sau khi bấm`;
     } else {
       cta.classList.remove("gold");
-      cta.disabled = r.status === "in_match";
+      cta.disabled = r.status === "in_match" || r.status === "drafting" || r.status === "revealing";
       cta.textContent = me.ready ? "HỦY SẴN SÀNG" : "SẴN SÀNG";
-      note.textContent = me.ready ? "Chờ chủ phòng khai chiến" : "Chọn bot rồi bấm Sẵn sàng";
+      note.textContent = me.ready ? "Chờ chủ phòng mở Khâu Chọn Quân" : "Bấm Sẵn sàng để tham gia";
     }
   }
 
   const grid = $("factions-grid");
   grid.innerHTML = r.factions.map((f, idx) => {
-    const pct = Math.min(100, Math.round((f.usedBots / Math.max(1, f.maxBots)) * 100));
     const inThisFaction = me?.factionId === f.id;
     const commandersHtml = f.commanders.length
       ? f.commanders.map((c) => {
         const isMe = c.id === state.settings.commanderId;
-        const botsHtml = c.bots.length
-          ? `<div class="bot-tree-list">${c.bots.map((b) => `<div class="bot-leaf"><span>↳ ${escapeHtml(b.label)}</span><strong>×${b.count}</strong></div>`).join("")}</div>`
-          : `<div class="muted" style="font-size:11px;margin-top:5px;">Chưa chọn bot</div>`;
         return `
           <div class="cmd-node ${isMe ? "me" : ""}">
             <div class="cmd-head">
-              <span class="cmd-name">${escapeHtml(c.name)} ${isMe ? "(Bạn)" : ""}</span>
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <div class="avt-frame frame-${escapeHtml(c.frame || "gold")}" style="width:30px;height:30px;padding:2px;flex-shrink:0;">
+                  <div class="commander-avatar" style="font-size:12px;">${renderAvatarHtml(c.avatar, c.name)}</div>
+                </div>
+                <div style="display:flex;flex-direction:column;min-width:0;">
+                  <span class="cmd-name">${escapeHtml(c.name)} ${isMe ? "(Bạn)" : ""}</span>
+                  ${c.inMatch ? `<span class="badge-playing" style="align-self:flex-start;">● ĐANG CHƠI</span>` : ""}
+                </div>
+              </div>
               <div>
-                ${c.isHost ? `<span class="badge-host">CHỦ</span>` : c.ready ? `<span class="badge-ready">SẴN SÀNG</span>` : `<span class="badge-wait">ĐANG CHỌN</span>`}
+                ${c.isHost ? `<span class="badge-host">CHỦ</span>` : c.ready ? `<span class="badge-ready">SẴN SÀNG</span>` : `<span class="badge-wait">ĐANG CHỜ</span>`}
                 ${isHost && !c.isHost ? `<button class="btn-ghost-sm sfx-hover" data-kick="${escapeHtml(c.id)}">×</button>` : ""}
               </div>
             </div>
-            ${botsHtml}
-            ${isMe && r.status === "lobby" ? `<button class="btn-squad-pick sfx-hover" data-open-picker="1">+ Chọn Đội Hình Bot</button>` : ""}
           </div>`;
       }).join("")
       : `<div class="muted" style="font-size:12px;text-align:center;margin-top:26px;">Chưa có chỉ huy</div>`;
@@ -994,8 +1167,7 @@ function renderRoom() {
           <span class="faction-name">${escapeHtml(f.name)}</span>
           ${!inThisFaction && r.status === "lobby" ? `<button class="btn-ghost-sm sfx-hover" data-switch-faction="${f.id}">Vào phe</button>` : ""}
         </div>
-        <div class="faction-cap-bar"><div class="faction-cap-fill" style="width:${pct}%"></div></div>
-        <div class="faction-cap-text"><span>Bot: ${f.usedBots}/${f.maxBots}</span><span>${f.commanders.length} chỉ huy</span></div>
+        <div class="faction-cap-text"><span>${f.commanders.length} chỉ huy</span><span>Max ${f.maxBots} bot</span></div>
         <div class="tree-commanders">${commandersHtml}</div>
       </div>`;
   }).join("");
@@ -1005,30 +1177,588 @@ function renderRoom() {
     sendWs({ type: "switch_faction", factionId: Number(btn.dataset.switchFaction) });
   }));
   grid.querySelectorAll("[data-kick]").forEach((btn) => btn.addEventListener("click", () => sendWs({ type: "kick_player", targetId: btn.dataset.kick })));
-  grid.querySelectorAll("[data-open-picker]").forEach((btn) => btn.addEventListener("click", () => openBotPicker("custom")));
 
+  renderCornerArmoryPills();
   renderMatchOverlay();
   if (r.status === "finished") renderVictoryModal();
   else $("victory-modal").classList.add("hidden");
 }
 
-function renderMatchOverlay() {
-  const overlay = $("match-overlay");
-  if (!state.room || state.room.status !== "in_match") return overlay.classList.add("hidden");
-  overlay.classList.remove("hidden");
-  const m = state.room.match || {};
-  $("match-timer").textContent = fmtTime(m.timeRunning || 0);
-  const statsByTeam = new Map((m.factionStats || []).map((s) => [s.teamId, s]));
-  $("live-factions-bars").innerHTML = state.room.factions.map((f) => {
-    const st = statsByTeam.get(f.id) || { alive: f.usedBots, downed: 0, dead: 0, total: f.usedBots, kills: 0 };
-    const pct = st.total > 0 ? Math.round((st.alive / st.total) * 100) : 0;
+/* ============================================================
+   MATCH FOUND READY CHECK (10s)
+   ============================================================ */
+function openMatchCheck(msg) {
+  closeMatchCheck();
+  sfx.play("matchFound");
+  const modeLbl = msg.queueMode === "casual_normal"
+    ? "NORMAL BATTLE · 60 VS 60"
+    : msg.queueMode === "casual_commander"
+      ? "ĐẤU THƯỜNG — COMMANDER"
+      : "ĐẤU HẠNG — COMMANDER";
+  state.matchCheck = {
+    checkId: msg.checkId,
+    expiresAt: msg.expiresAt || (Date.now() + 10000),
+    durationMs: Math.max(1000, (msg.durationSec || 10) * 1000),
+    total: msg.total || 2,
+    accepted: msg.accepted || 0,
+    myState: "pending",
+  };
+  state.matchCheckLastSec = -1;
+  $("mac-mode-title").textContent = modeLbl;
+  $("mac-sub-text").textContent = "Chấp nhận để tiến vào Khâu Chọn Quân (45s)";
+  $("btn-mac-accept").disabled = false;
+  $("btn-mac-accept").textContent = "CHẤP NHẬN";
+  $("btn-mac-decline").disabled = false;
+  $("match-accept-modal").classList.remove("hidden");
+  renderMatchCheckPips();
+
+  const circumference = 2 * Math.PI * 52;
+  const tick = () => {
+    if (!state.matchCheck) return;
+    const remMs = Math.max(0, state.matchCheck.expiresAt - Date.now());
+    const remSec = Math.ceil(remMs / 1000);
+    const ratio = Math.max(0, Math.min(1, remMs / state.matchCheck.durationMs));
+    $("mac-timer-num").textContent = String(remSec);
+    const ring = $("mac-ring-progress");
+    ring.style.strokeDashoffset = String(circumference * (1 - ratio));
+    ring.classList.toggle("urgent", remSec <= 3);
+    if (remSec <= 3 && remSec > 0 && remSec !== state.matchCheckLastSec) {
+      state.matchCheckLastSec = remSec;
+      sfx.play("tickWarn", true);
+    }
+    if (remMs > 0) state.matchCheckRaf = requestAnimationFrame(tick);
+  };
+  state.matchCheckRaf = requestAnimationFrame(tick);
+}
+
+function updateMatchCheck(msg) {
+  if (!state.matchCheck || state.matchCheck.checkId !== msg.checkId) return;
+  state.matchCheck.accepted = msg.accepted ?? state.matchCheck.accepted;
+  state.matchCheck.total = msg.total ?? state.matchCheck.total;
+  if (msg.myState) state.matchCheck.myState = msg.myState;
+  renderMatchCheckPips();
+  if (state.matchCheck.myState === "accepted") {
+    $("btn-mac-accept").disabled = true;
+    $("btn-mac-accept").textContent = `ĐÃ CHẤP NHẬN (${state.matchCheck.accepted}/${state.matchCheck.total})`;
+    $("btn-mac-decline").disabled = true;
+    $("mac-sub-text").textContent = "Đang chờ các chỉ huy còn lại xác nhận...";
+  }
+}
+
+function renderMatchCheckPips() {
+  if (!state.matchCheck) return;
+  const { accepted, total } = state.matchCheck;
+  $("mac-pips").innerHTML = Array.from({ length: total }, (_, i) =>
+    `<span class="mac-pip ${i < accepted ? "accepted" : ""}"></span>`,
+  ).join("");
+}
+
+function closeMatchCheck() {
+  if (state.matchCheckRaf) {
+    cancelAnimationFrame(state.matchCheckRaf);
+    state.matchCheckRaf = null;
+  }
+  state.matchCheck = null;
+  $("match-accept-modal")?.classList.add("hidden");
+}
+
+/* ============================================================
+   CHAMPION SELECT / BLIND PICK DRAFT (45s)
+   ============================================================ */
+function getMyDraftInfo() {
+  if (!state.draft) return { me: null, faction: null, maxAllowed: 0, isExactQuota: false };
+  const isExactQuota = state.draft.matchType === "ranked" || state.draft.matchType === "casual";
+  for (const f of state.draft.factions || []) {
+    const me = (f.commanders || []).find((c) => c.id === state.settings.commanderId);
+    if (me) {
+      const otherUsed = f.commanders
+        .filter((c) => c.id !== me.id)
+        .reduce((s, c) => s + (c.botCount || 0), 0);
+      const maxAllowed = isExactQuota
+        ? (me.draftQuota || RANKED_TEAM_BOTS)
+        : Math.max(0, (f.maxBots || state.draft.maxBotsPerFaction || 20) - otherUsed);
+      return { me, faction: f, maxAllowed, isExactQuota };
+    }
+  }
+  return { me: null, faction: null, maxAllowed: 0, isExactQuota };
+}
+
+function buildDraftBotsPayload() {
+  return state.bots
+    .map((b) => ({
+      id: b.id,
+      label: botDisplayName(b),
+      count: Math.max(0, Math.floor(Number(state.draftCounts[b.id] || 0))),
+      botRole: b.botRole || "rl",
+    }))
+    .filter((x) => x.count > 0);
+}
+
+function buildAutoLockBots(maxAllowed, isExactQuota) {
+  let bots = buildDraftBotsPayload();
+  const sum = bots.reduce((s, x) => s + x.count, 0);
+  if (isExactQuota && sum === maxAllowed) return bots;
+  if (!isExactQuota && sum >= 1 && sum <= maxAllowed) return bots;
+
+  if (isExactQuota && sum > 0) {
+    const scaled = bots.map((b) => {
+      const exact = (b.count / sum) * maxAllowed;
+      return { b, floor: Math.floor(exact), rem: exact - Math.floor(exact) };
+    });
+    let total = scaled.reduce((s, x) => s + x.floor, 0);
+    const ord = [...scaled].sort((a, c) => c.rem - a.rem);
+    let i = 0;
+    while (total < maxAllowed && ord.length > 0) {
+      ord[i % ord.length].floor++;
+      total++;
+      i++;
+    }
+    return scaled.filter((x) => x.floor > 0).map((x) => ({ ...x.b, count: x.floor }));
+  }
+
+  const presetApplied = applyPresetToQuota(Math.max(1, maxAllowed));
+  if (presetApplied && presetApplied.length > 0) return presetApplied;
+  if (state.bots.length > 0) {
+    const b0 = state.bots[0];
+    return [{ id: b0.id, label: botDisplayName(b0), count: Math.max(1, maxAllowed), botRole: b0.botRole || "rl" }];
+  }
+  return [];
+}
+
+function scheduleDraftSync() {
+  if (state.draftSyncDebounce) clearTimeout(state.draftSyncDebounce);
+  state.draftSyncDebounce = setTimeout(() => {
+    state.draftSyncDebounce = null;
+    if (!state.draft || state.draft.status !== "drafting") return;
+    const { me } = getMyDraftInfo();
+    if (!me || me.draftLocked) return;
+    sendWs({ type: "draft_set_bots", bots: buildDraftBotsPayload() });
+  }, 90);
+}
+
+function stopDraftTimer() {
+  if (state.draftTimerInterval) {
+    clearInterval(state.draftTimerInterval);
+    state.draftTimerInterval = null;
+  }
+  if (state.draftSyncDebounce) {
+    clearTimeout(state.draftSyncDebounce);
+    state.draftSyncDebounce = null;
+  }
+}
+
+function openOrUpdateDraft(draftPayload) {
+  if (!draftPayload) return;
+  const isNewDraft = draftPayload.code !== state.draftRoomCode;
+  state.draft = draftPayload;
+
+  if (isNewDraft) {
+    state.draftRoomCode = draftPayload.code;
+    state.draftCounts = {};
+    state.draftAutoLocked = false;
+    state.draftLastTickSec = -1;
+    $("draft-chat-feed").innerHTML = "";
+    appendDraftChatLine("Khâu Chọn Quân bắt đầu! Chat này chỉ phe ta thấy.", true);
+    const { me } = getMyDraftInfo();
+    for (const b of state.bots) {
+      const ex = me?.bots?.find((x) => x.id === b.id);
+      state.draftCounts[b.id] = ex ? ex.count : 0;
+    }
+    sfx.play("faction");
+    setBackdrop(draftPayload.mapName);
+    navigateTo("draft");
+  }
+
+  if (!state.draftTimerInterval) {
+    const updateClock = () => {
+      if (!state.draft?.draft?.endsAt) return;
+      const totalMs = Math.max(1000, (state.draft.draft.durationSec || 45) * 1000);
+      const remMs = Math.max(0, state.draft.draft.endsAt - Date.now());
+      const remSec = Math.ceil(remMs / 1000);
+      const numEl = $("draft-timer-num");
+      const fillEl = $("draft-timer-bar-fill");
+      const clusterEl = $("draft-timer-cluster");
+      if (numEl) numEl.textContent = String(remSec);
+      if (fillEl) fillEl.style.width = `${Math.max(0, Math.min(100, (remMs / totalMs) * 100))}%`;
+      if (clusterEl) clusterEl.classList.toggle("urgent", remSec <= 10);
+
+      if (remSec <= 10 && remSec > 0 && remSec !== state.draftLastTickSec) {
+        state.draftLastTickSec = remSec;
+        sfx.play("tickWarn", remSec <= 4);
+      }
+
+      const { me, maxAllowed, isExactQuota } = getMyDraftInfo();
+      if (remMs <= 1500 && me && !me.draftLocked && !state.draftAutoLocked) {
+        state.draftAutoLocked = true;
+        const autoBots = buildAutoLockBots(maxAllowed, isExactQuota);
+        if (autoBots.length > 0) {
+          for (const b of state.bots) state.draftCounts[b.id] = 0;
+          for (const item of autoBots) state.draftCounts[item.id] = item.count;
+          sendWs({ type: "draft_lock", bots: autoBots });
+          sfx.play("lockIn");
+          toast("Hết giờ — đã tự động khóa đội hình mặc định!", "");
+          renderDraftCenter();
+        }
+      }
+    };
+    updateClock();
+    state.draftTimerInterval = setInterval(updateClock, 200);
+  }
+
+  renderDraftScreen();
+}
+
+function appendDraftChatLine(text, isSys = false) {
+  const feed = $("draft-chat-feed");
+  if (!feed) return;
+  const el = document.createElement("div");
+  el.className = `chat-line ${isSys ? "sys" : ""}`;
+  el.textContent = text;
+  feed.appendChild(el);
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function renderDraftScreen() {
+  if (!state.draft) return;
+  const d = state.draft;
+  const modeLbl = d.battleMode === "commander" ? "COMMANDER RTS" : "AUTO BATTLE";
+  const mapLbl = `${MAP_LABELS[d.mapName] || d.mapName} · ${d.mapSize === "default" ? "MẶC ĐỊNH" : "LARGE 960"}`;
+  $("draft-mode-badge").textContent = modeLbl;
+  $("draft-map-badge").textContent = mapLbl;
+  $("draft-lock-count").textContent = `${d.lockedCommanders || 0} / ${d.totalCommanders || 0} ĐÃ KHÓA`;
+
+  renderDraftAllies();
+  renderDraftEnemies();
+  renderDraftCenter();
+}
+
+function renderDraftAllies() {
+  const { faction } = getMyDraftInfo();
+  if (!faction) return;
+  $("draft-ally-title").textContent = faction.name.toUpperCase();
+  $("draft-ally-cap").textContent = `${faction.usedBots} / ${faction.maxBots}`;
+  const colorByLabel = new Map(state.bots.map((b, i) => [botDisplayName(b), botColor(b, i)]));
+
+  $("draft-ally-list").innerHTML = faction.commanders.map((c) => {
+    const isMe = c.id === state.settings.commanderId;
+    const total = c.botCount || 0;
+    const ratioHtml = c.bots?.length && total > 0
+      ? `<div class="squad-ratio-bar" style="height:6px;">${c.bots.map((b) =>
+        `<div class="ratio-seg" style="width:${(b.count / total) * 100}%;background:${colorByLabel.get(b.label) || "#0ac8b9"}"></div>`,
+      ).join("")}</div>`
+      : "";
+    const chipsHtml = c.bots?.length
+      ? c.bots.map((b) => `<span class="draft-mini-chip">${escapeHtml(b.label)} ×${b.count}</span>`).join("")
+      : `<span class="muted" style="font-size:10px;">Đang chọn quân...</span>`;
     return `
-      <div class="live-bar-row" style="--f-color:${escapeHtml(f.color)}">
-        <div class="live-bar-head"><span>${escapeHtml(f.name)}</span><span>Sống: ${st.alive}/${st.total} · Gục: ${st.downed} · Kills: ${st.kills}</span></div>
-        <div class="live-bar-track"><div class="live-bar-fill" style="width:${pct}%"></div></div>
+      <div class="draft-roster-card ${isMe ? "me" : ""} ${c.draftLocked ? "locked" : ""}" style="--f-color:${escapeHtml(faction.color)}">
+        <div class="draft-rc-top">
+          <div class="avt-frame frame-${escapeHtml(c.frame || "gold")}" style="width:38px;height:38px;padding:2px;flex-shrink:0;">
+            <div class="commander-avatar" style="font-size:14px;">${renderAvatarHtml(c.avatar, c.name)}</div>
+          </div>
+          <div class="draft-rc-meta">
+            <strong>${escapeHtml(c.name)} ${isMe ? "(Bạn)" : ""}</strong>
+            <span>${total} / ${c.draftQuota} BOT</span>
+          </div>
+          ${c.draftLocked ? `<span class="badge-ready">✓ KHÓA</span>` : `<span class="badge-wait">CHỌN...</span>`}
+        </div>
+        ${ratioHtml}
+        <div class="draft-rc-bots">${chipsHtml}</div>
       </div>`;
   }).join("");
-  $("local-bot-status").textContent = `Bot cục bộ: ${state.localBotStatus.running} đang chạy / ${state.localBotStatus.total} đã phóng (Lỗi: ${state.localBotStatus.failed})`;
+}
+
+function renderDraftEnemies() {
+  if (!state.draft) return;
+  const others = state.draft.factions.filter((f) => f.id !== state.draft.viewerFactionId);
+  $("draft-enemy-title").textContent = others.length > 1 ? `CÁC PHE KHÁC (${others.length})` : (others[0]?.name?.toUpperCase() || "PHE ĐỊCH");
+  $("draft-enemy-cap").textContent = "BLIND PICK";
+
+  $("draft-enemy-list").innerHTML = others.map((f) => {
+    const header = others.length > 1
+      ? `<div class="draft-faction-group-label" style="--f-color:${escapeHtml(f.color)}"><span>${escapeHtml(f.name)}</span><span>${f.commanders.filter((c) => c.draftLocked).length}/${f.commanders.length} khóa</span></div>`
+      : "";
+    const cards = f.commanders.length
+      ? f.commanders.map((c) => `
+          <div class="draft-roster-card ${c.draftLocked ? "locked" : ""}" style="--f-color:${escapeHtml(f.color)}">
+            <div class="draft-rc-top">
+              <div class="avt-frame frame-${escapeHtml(c.frame || "gold")}" style="width:38px;height:38px;padding:2px;flex-shrink:0;">
+                <div class="commander-avatar" style="font-size:14px;">${renderAvatarHtml(c.avatar, c.name)}</div>
+              </div>
+              <div class="draft-rc-meta">
+                <strong>${escapeHtml(c.name)}</strong>
+                <span>${c.draftLocked ? "Sẵn sàng khai chiến" : "Đang sắp xếp đội hình"}</span>
+              </div>
+              ${c.draftLocked ? `<span class="badge-ready">✓ KHÓA</span>` : `<span class="badge-wait">...</span>`}
+            </div>
+            <div class="draft-mystery-pill">Đội hình đang ẩn · Lật bài khi khóa</div>
+          </div>`).join("")
+      : `<div class="draft-mystery-pill">Trống</div>`;
+    return header + cards;
+  }).join("");
+}
+
+function renderDraftCenter() {
+  const { me, maxAllowed, isExactQuota } = getMyDraftInfo();
+  const locked = Boolean(me?.draftLocked);
+  const sum = state.bots.reduce((s, b) => s + (state.draftCounts[b.id] || 0), 0);
+  const rem = Math.max(0, maxAllowed - sum);
+  const complete = isExactQuota ? sum === maxAllowed : (sum >= 1 && sum <= maxAllowed);
+
+  const counterEl = $("draft-my-counter");
+  counterEl.textContent = `${sum} / ${maxAllowed} BOT`;
+  counterEl.classList.toggle("complete", complete);
+
+  $("draft-my-ratio-bar").innerHTML = state.bots.map((b, idx) => {
+    const cnt = state.draftCounts[b.id] || 0;
+    if (cnt <= 0 || maxAllowed <= 0) return "";
+    return `<div class="ratio-seg" style="width:${(cnt / maxAllowed) * 100}%;background:${botColor(b, idx)}"></div>`;
+  }).join("");
+
+  $("draft-preset-chips").innerHTML = (state.settings.presets || []).map((p) =>
+    `<button type="button" class="btn-ghost-sm sfx-hover" data-draft-preset="${p.id}" ${locked ? "disabled" : ""}>${escapeHtml(p.name)}</button>`,
+  ).join("");
+  $("draft-preset-chips").querySelectorAll("[data-draft-preset]").forEach((btn) => btn.addEventListener("click", () => {
+    if (locked) return;
+    const applied = applyPresetToQuota(maxAllowed, btn.dataset.draftPreset);
+    if (!applied) return;
+    for (const b of state.bots) state.draftCounts[b.id] = 0;
+    for (const item of applied) state.draftCounts[item.id] = item.count;
+    sfx.play("pick");
+    scheduleDraftSync();
+    renderDraftCenter();
+  }));
+
+  $("btn-draft-even").disabled = locked;
+  $("btn-draft-clear").disabled = locked;
+
+  const setDraftCount = (id, rawVal) => {
+    if (locked) return;
+    const other = Object.entries(state.draftCounts).filter(([k]) => k !== id).reduce((s, [, v]) => s + v, 0);
+    const clamped = Math.max(0, Math.min(maxAllowed - other, Math.floor(Number(rawVal) || 0)));
+    state.draftCounts[id] = clamped;
+    scheduleDraftSync();
+    renderDraftCenter();
+  };
+
+  const selectedBots = state.bots.map((b, idx) => ({ b, idx, cnt: state.draftCounts[b.id] || 0 })).filter((x) => x.cnt > 0);
+  const activeBox = $("draft-active-rows");
+  if (!selectedBots.length) {
+    activeBox.innerHTML = `<div class="draft-active-empty">Bấm vào thẻ bot bên dưới (hoặc chọn Preset) để đưa quân vào đội hình.</div>`;
+  } else {
+    activeBox.innerHTML = selectedBots.map(({ b, idx, cnt }) => {
+      const col = botColor(b, idx);
+      const pct = maxAllowed > 0 ? Math.round((cnt / maxAllowed) * 100) : 0;
+      return `
+        <div class="draft-active-row" style="--b-color:${escapeHtml(col)}">
+          <div class="draft-active-name">
+            <span class="studio-mini-emblem" style="width:26px;height:26px;font-size:12px;">${escapeHtml(botDisplayName(b).charAt(0).toUpperCase())}</span>
+            <strong>${escapeHtml(botDisplayName(b))}</strong>
+            <span class="muted" style="font-size:10px;">${pct}%</span>
+          </div>
+          <input type="range" class="squad-alloc-slider" min="0" max="${maxAllowed}" value="${cnt}" data-dslider="${b.id}" ${locked ? "disabled" : ""} />
+          <div class="squad-alloc-controls">
+            <button type="button" class="step-btn" data-dstep="-5" data-bid="${b.id}" ${locked ? "disabled" : ""}>-5</button>
+            <button type="button" class="step-btn" data-dstep="-1" data-bid="${b.id}" ${locked ? "disabled" : ""}>-</button>
+            <strong style="min-width:26px;text-align:center;color:#fae39c;">${cnt}</strong>
+            <button type="button" class="step-btn" data-dstep="1" data-bid="${b.id}" ${locked ? "disabled" : ""}>+</button>
+            <button type="button" class="step-btn" data-dstep="5" data-bid="${b.id}" ${locked ? "disabled" : ""}>+5</button>
+            <button type="button" class="step-btn max-btn" data-dfill="${b.id}" ${locked ? "disabled" : ""}>Max</button>
+          </div>
+        </div>`;
+    }).join("");
+    activeBox.querySelectorAll("[data-dslider]").forEach((sl) => sl.addEventListener("input", () => setDraftCount(sl.dataset.dslider, sl.value)));
+    activeBox.querySelectorAll("[data-dstep]").forEach((btn) => btn.addEventListener("click", () => {
+      const delta = Number(btn.dataset.dstep);
+      sfx.play("counter", delta > 0);
+      setDraftCount(btn.dataset.bid, (state.draftCounts[btn.dataset.bid] || 0) + delta);
+    }));
+    activeBox.querySelectorAll("[data-dfill]").forEach((btn) => btn.addEventListener("click", () => {
+      sfx.play("pick");
+      setDraftCount(btn.dataset.dfill, maxAllowed);
+    }));
+  }
+
+  const grid = $("draft-champ-grid");
+  if (!state.bots.length) {
+    grid.innerHTML = `<div class="draft-active-empty" style="grid-column:1/-1;">Kho bot trống!</div>`;
+  } else {
+    grid.innerHTML = state.bots.map((b, idx) => {
+      const col = botColor(b, idx);
+      const cnt = state.draftCounts[b.id] || 0;
+      const name = botDisplayName(b);
+      return `
+        <button type="button" class="draft-champ-card ${cnt > 0 ? "selected" : ""} sfx-hover" style="--b-color:${escapeHtml(col)}" data-pick-champ="${b.id}" ${locked ? "disabled" : ""}>
+          ${cnt > 0 ? `<span class="draft-champ-badge-cnt">×${cnt}</span>` : ""}
+          <div class="draft-champ-emblem">${escapeHtml(name.charAt(0).toUpperCase())}</div>
+          <div class="draft-champ-name">${escapeHtml(name)}</div>
+          <div class="bot-hero-tags">
+            <span class="lang-badge">${escapeHtml(b.language)}</span>
+            <span class="cmd-ready-badge ${b.commanderReady ? "" : "auto"}">${b.commanderReady ? "CMD" : "AUTO"}</span>
+          </div>
+        </button>`;
+    }).join("");
+    grid.querySelectorAll("[data-pick-champ]").forEach((card) => card.addEventListener("click", () => {
+      if (locked) return;
+      const id = card.dataset.pickChamp;
+      const cur = state.draftCounts[id] || 0;
+      const add = Math.min(rem > 0 ? rem : 0, cur === 0 ? Math.min(10, Math.max(5, Math.ceil(maxAllowed / 4))) : 5);
+      if (add <= 0) {
+        toast(`Đã đạt giới hạn ${maxAllowed} bot!`, "");
+        return;
+      }
+      sfx.play("pick");
+      setDraftCount(id, cur + add);
+    }));
+  }
+
+  const lockBtn = $("btn-draft-lock");
+  const hint = $("draft-lock-hint");
+  if (locked) {
+    lockBtn.textContent = "✓ ĐÃ KHÓA ĐỘI HÌNH";
+    lockBtn.classList.add("is-locked");
+    lockBtn.disabled = true;
+    hint.textContent = "Đang chờ các chỉ huy còn lại khóa đội hình...";
+  } else {
+    lockBtn.textContent = "KHÓA ĐỘI HÌNH";
+    lockBtn.classList.remove("is-locked");
+    lockBtn.disabled = !complete;
+    hint.textContent = complete
+      ? `Sẵn sàng! (${sum} bot) — Bấm Khóa để chốt đội hình`
+      : isExactQuota
+        ? `Đấu ghép yêu cầu chọn đủ đúng ${maxAllowed} bot (còn thiếu ${rem})`
+        : `Chọn ít nhất 1 bot để khóa (tối đa ${maxAllowed})`;
+  }
+}
+
+function lockInDraft() {
+  const { me, maxAllowed, isExactQuota } = getMyDraftInfo();
+  if (!state.draft || !me || me.draftLocked) return;
+  const bots = buildDraftBotsPayload();
+  const sum = bots.reduce((s, x) => s + x.count, 0);
+  if (isExactQuota && sum !== maxAllowed) {
+    return toast(`Cần chọn đủ đúng ${maxAllowed} bot trước khi khóa!`, "err");
+  }
+  if (!isExactQuota && sum < 1) {
+    return toast("Hãy chọn ít nhất 1 bot!", "err");
+  }
+  sfx.play("lockIn");
+  state.draftAutoLocked = true;
+  sendWs({ type: "draft_lock", bots });
+}
+
+/* ============================================================
+   VS REVEAL SHOWCASE (3 SECONDS)
+   ============================================================ */
+function openVsReveal(msg) {
+  closeVsReveal();
+  const d = msg.draft;
+  if (!d) return;
+  state.vsReveal = {
+    mapName: d.mapName,
+    endsAt: Date.now() + (msg.revealDurationMs || 3000),
+  };
+  sfx.play("reveal");
+  setBackdrop(d.mapName);
+
+  const modeLbl = d.battleMode === "commander" ? "COMMANDER RTS" : "AUTO BATTLE";
+  const mapLbl = `${MAP_LABELS[d.mapName] || d.mapName} · ${d.mapSize === "default" ? "MẶC ĐỊNH" : "LARGE 960"}`;
+  $("vs-mode-banner").textContent = modeLbl;
+  $("vs-map-banner").textContent = mapLbl;
+
+  const renderFactionCard = (f) => {
+    const totals = new Map();
+    for (const c of f.commanders || []) {
+      for (const b of c.bots || []) {
+        totals.set(b.label, (totals.get(b.label) || 0) + b.count);
+      }
+    }
+    const totalBots = [...totals.values()].reduce((s, v) => s + v, 0);
+    const lineupHtml = [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([label, cnt]) =>
+      `<div class="vs-lineup-row"><span>${escapeHtml(label)}</span><strong>×${cnt}</strong></div>`,
+    ).join("") || `<div class="vs-lineup-row"><span>Không có bot</span><strong>×0</strong></div>`;
+    const names = (f.commanders || []).map((c) => escapeHtml(c.name)).join(" · ");
+    return `
+      <div class="vs-faction-card" style="--f-color:${escapeHtml(f.color)}">
+        <div class="vs-faction-head">
+          <h3>${escapeHtml(f.name)}</h3>
+          <span>${totalBots} BOT</span>
+        </div>
+        <div class="vs-commanders-strip">${names}</div>
+        <div class="vs-lineup-list">${lineupHtml}</div>
+      </div>`;
+  };
+
+  const stage = $("vs-factions-stage");
+  if (d.factions.length === 2) {
+    stage.className = "vs-factions-stage two-way";
+    stage.innerHTML = `${renderFactionCard(d.factions[0])}<div class="vs-emblem">VS</div>${renderFactionCard(d.factions[1])}`;
+  } else {
+    stage.className = "vs-factions-stage";
+    stage.innerHTML = d.factions.map(renderFactionCard).join("");
+  }
+
+  navigateTo("vs-reveal");
+  const tick = () => {
+    if (!state.vsReveal) return;
+    const rem = Math.max(0, Math.ceil((state.vsReveal.endsAt - Date.now()) / 1000));
+    $("vs-countdown-num").textContent = rem > 0 ? String(rem) : "⚔";
+    if (rem <= 0) $("vs-status-text").textContent = "Đang đổ bộ xuống chiến trường...";
+  };
+  tick();
+  state.vsTimerInterval = setInterval(tick, 180);
+}
+
+function closeVsReveal() {
+  if (state.vsTimerInterval) {
+    clearInterval(state.vsTimerInterval);
+    state.vsTimerInterval = null;
+  }
+  state.vsReveal = null;
+}
+
+/* ============================================================
+   SURRENDER VOTE WIDGET (Team Majority + 120s Cooldown)
+   ============================================================ */
+function openOrUpdateSurrenderVote(msg) {
+  state.surrenderVote = msg;
+  const box = $("cmd-surrender-vote");
+  if (!box) return;
+  box.classList.remove("hidden");
+  $("sv-sub").textContent = `${msg.initiatorName || "Đồng đội"} đề xuất đầu hàng (cần ${msg.required}/${msg.total} đồng ý)`;
+  $("sv-pips").innerHTML = (msg.votes || []).map((v) =>
+    `<span class="sv-pip ${v.vote === "yes" ? "yes" : v.vote === "no" ? "no" : ""}"></span>`,
+  ).join("");
+  const voted = msg.myVote === "yes" || msg.myVote === "no";
+  $("btn-sv-yes").disabled = voted;
+  $("btn-sv-no").disabled = voted;
+
+  if (!state.surrenderVoteTimer) {
+    const tick = () => {
+      const sv = state.surrenderVote;
+      if (!sv) return;
+      const remMs = Math.max(0, (sv.expiresAt || 0) - Date.now());
+      const remSec = Math.ceil(remMs / 1000);
+      $("sv-timer").textContent = `${remSec}s`;
+      $("sv-bar-fill").style.width = `${Math.max(0, Math.min(100, (remMs / (sv.durationMs || 20000)) * 100))}%`;
+    };
+    tick();
+    state.surrenderVoteTimer = setInterval(tick, 200);
+  }
+}
+
+function closeSurrenderVote() {
+  if (state.surrenderVoteTimer) {
+    clearInterval(state.surrenderVoteTimer);
+    state.surrenderVoteTimer = null;
+  }
+  state.surrenderVote = null;
+  $("cmd-surrender-vote")?.classList.add("hidden");
+}
+
+function renderMatchOverlay() {
+  // Unified viewer (#screen-commander-battle) handles live matches; never block waiting room (#screen-room)
+  $("match-overlay")?.classList.add("hidden");
 }
 
 function renderVictoryModal() {
@@ -1651,24 +2381,75 @@ function bindEvents() {
     toast("Đã rời tổ đội cũ và tạo tổ đội mới.", "");
   });
   $("btn-ranked-bot-settings").addEventListener("click", () => openBotStudioFrom("ranked"));
-  $("btn-ranked-armory").addEventListener("click", () => openArmoryFrom("ranked"));
-  $("btn-ranked-squad").addEventListener("click", () => openBotPicker("ranked"));
-  $("btn-ranked-preset").addEventListener("click", () => {
-    const members = state.party?.members || [{ id: state.settings.commanderId }];
-    const quota = Math.floor(RANKED_TEAM_BOTS / Math.max(1, members.length));
-    const bots = applyPresetToQuota(quota);
-    if (bots) {
-      sendWs({ type: "party_set_bots", bots });
-      toast(`Đã áp dụng Preset (${quota} bot)!`, "ok");
-    }
-  });
+  $("ranked-armory-pill")?.addEventListener("click", () => openArmoryFrom("ranked"));
+  $("room-armory-pill")?.addEventListener("click", () => openArmoryFrom("room"));
   $("btn-ranked-find").addEventListener("click", () => {
     if (!state.serverOnline) return openSettingsTab("server");
+    if (!state.bots.length) {
+      toast("Hãy nạp ít nhất 1 bot vào Kho Bot trước khi tìm trận!", "err");
+      return openArmoryFrom("ranked");
+    }
     const members = state.party?.members || [];
     const me = members.find((m) => m.id === state.settings.commanderId);
     if (me?.isLeader) sendWs({ type: "queue_start", queueMode: state.queueMode });
     else if (me) sendWs({ type: "party_set_ready", ready: !me.ready });
     else ensurePartyConnection();
+  });
+
+  // Match Found Ready Check (10s)
+  $("btn-mac-accept")?.addEventListener("click", () => {
+    if (!state.matchCheck) return;
+    sfx.play("ready");
+    sendWs({ type: "match_check_respond", checkId: state.matchCheck.checkId, accept: true });
+  });
+  $("btn-mac-decline")?.addEventListener("click", () => {
+    if (!state.matchCheck) return;
+    sendWs({ type: "match_check_respond", checkId: state.matchCheck.checkId, accept: false });
+    closeMatchCheck();
+  });
+
+  // Draft / Champion Select events (45s)
+  $("btn-draft-audio")?.addEventListener("click", () => { sfx.toggleMute(); syncAudioUI(); });
+  $("btn-draft-settings")?.addEventListener("click", () => openSettingsTab("server"));
+  $("btn-draft-leave")?.addEventListener("click", () => {
+    stopDraftTimer();
+    closeVsReveal();
+    const wasMatchmade = state.draft?.matchType === "ranked" || state.draft?.matchType === "casual";
+    sendWs({ type: "leave_room" });
+    state.draft = null;
+    state.draftRoomCode = "";
+    state.room = null;
+    navigateTo(wasMatchmade ? "ranked" : "home");
+  });
+  $("btn-draft-even")?.addEventListener("click", () => {
+    const { me, maxAllowed } = getMyDraftInfo();
+    if (!state.draft || !me || me.draftLocked || !state.bots.length) return;
+    const base = Math.floor(maxAllowed / state.bots.length);
+    let rem = maxAllowed - base * state.bots.length;
+    for (const b of state.bots) {
+      state.draftCounts[b.id] = base + (rem > 0 ? 1 : 0);
+      if (rem > 0) rem--;
+    }
+    sfx.play("pick");
+    scheduleDraftSync();
+    renderDraftCenter();
+  });
+  $("btn-draft-clear")?.addEventListener("click", () => {
+    const { me } = getMyDraftInfo();
+    if (!state.draft || !me || me.draftLocked) return;
+    for (const b of state.bots) state.draftCounts[b.id] = 0;
+    sfx.play("click");
+    scheduleDraftSync();
+    renderDraftCenter();
+  });
+  $("btn-draft-lock")?.addEventListener("click", lockInDraft);
+  $("draft-chat-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const inp = $("draft-chat-input");
+    const val = inp?.value.trim();
+    if (!val) return;
+    sendWs({ type: "draft_chat", text: val });
+    inp.value = "";
   });
   $("btn-cancel-queue").addEventListener("click", () => sendWs({ type: "queue_cancel" }));
   document.querySelectorAll(".f-tab").forEach((t) => t.addEventListener("click", () => {
@@ -1764,6 +2545,10 @@ function bindEvents() {
   $("btn-room-cta").addEventListener("click", () => {
     const me = getMyCommander();
     if (!me) return;
+    if (!state.bots.length) {
+      toast("Hãy nạp ít nhất 1 bot vào Kho Bot trước!", "err");
+      return openArmoryFrom("room");
+    }
     if (me.isHost) { sfx.play("start"); sendWs({ type: "start_match" }); }
     else sendWs({ type: "set_ready", ready: !me.ready });
   });
@@ -1807,50 +2592,77 @@ function bindEvents() {
     }
   });
 
-  // Commander / Unified Battlefield Viewer actions + Resign confirmation
+  // Commander / Unified Battlefield Viewer actions + Surrender Vote & Waiting-Room Return
   $("btn-cmd-spectate").addEventListener("click", () => {
     window.CommanderMap?.toggleSpectateMode();
   });
-  const performExitMatch = async ({ resigned = false } = {}) => {
+  const returnToWaitingRoomFromMatch = async () => {
     $("cmd-resign-modal")?.classList.add("hidden");
-    const wasMatchmade = state.room?.matchType === "ranked" || state.room?.matchType === "casual";
-    const stillPlaying = state.room?.status === "in_match" || state.room?.status === "starting";
-    if (state.room) {
-      if (stillPlaying && resigned) {
-        sendWs({ type: "resign_match" });
-        if (wasMatchmade) leaveCurrentParty();
-        await api.recordMatchResult({ won: false });
-        await reloadRegistry();
-      } else if (stillPlaying) {
-        sendWs({ type: "leave_room" });
-        if (wasMatchmade) leaveCurrentParty();
-      } else {
-        sendWs({ type: wasMatchmade ? "return_to_lobby" : "leave_room" });
-      }
+    $("cmd-victory-modal")?.classList.add("hidden");
+    closeSurrenderVote();
+    const matchAlreadyOver = !state.room || state.room.status === "finished" || Boolean(state.room.match?.over);
+    if (matchAlreadyOver) {
+      await api.stopAllBots();
     }
-    await api.stopAllBots();
+    const wasMatchmade = state.room?.matchType === "ranked" || state.room?.matchType === "casual";
+    const roomCode = state.room?.code || "";
     window.CommanderMap?.close();
-    state.room = null;
+    sendWs({ type: "return_to_waiting_room", roomCode });
     if (wasMatchmade) {
-      navigateTo(stillPlaying ? (state.queueMode === "ranked_commander" ? "home" : "casual-modes") : "ranked");
+      state.room = null;
+      navigateTo("ranked");
+      renderRankedScreen();
+    } else if (state.room) {
+      navigateTo("room");
+      renderRoom();
     } else {
       navigateTo("home");
     }
   };
+  const getActiveFactionMateCount = () => {
+    const me = getMyCommander();
+    if (!state.room || !me) return 1;
+    const f = state.room.factions.find((x) => x.id === me.factionId);
+    if (!f) return 1;
+    return Math.max(1, f.commanders.filter((c) => c.inMatch !== false).length);
+  };
   const requestExitMatch = () => {
     const stillPlaying = state.room?.status === "in_match" || state.room?.status === "starting";
-    if (stillPlaying) {
-      $("cmd-resign-modal")?.classList.remove("hidden");
-    } else {
-      void performExitMatch({ resigned: false });
+    if (!stillPlaying) {
+      void returnToWaitingRoomFromMatch();
+      return;
     }
+    const n = getActiveFactionMateCount();
+    const titleEl = $("cmd-resign-title");
+    const descEl = $("cmd-resign-desc");
+    const confirmEl = $("btn-cmd-resign-confirm");
+    const lobbyEl = $("btn-cmd-resign-lobby");
+    if (n <= 1) {
+      if (titleEl) titleEl.textContent = "XÁC NHẬN ĐẦU HÀNG";
+      if (descEl) descEl.textContent = "Toàn bộ bot phe bạn sẽ rút khỏi trận đấu ngay lập tức và bạn sẽ quay về phòng chờ.";
+      if (confirmEl) confirmEl.textContent = "Đầu Hàng & Về Phòng Chờ";
+      lobbyEl?.classList.add("hidden");
+    } else {
+      const req = n <= 2 ? n : n - 1;
+      if (titleEl) titleEl.textContent = "BỎ PHIẾU ĐẦU HÀNG";
+      if (descEl) descEl.textContent = `Cần ${req}/${n} đồng đội đồng ý để phe bạn đầu hàng (cách 120s giữa các lần mở bỏ phiếu).`;
+      if (confirmEl) confirmEl.textContent = "Mở Bỏ Phiếu Đầu Hàng";
+      lobbyEl?.classList.remove("hidden");
+    }
+    $("cmd-resign-modal")?.classList.remove("hidden");
   };
   $("btn-cmd-leave").addEventListener("click", requestExitMatch);
   $("btn-match-resign")?.addEventListener("click", requestExitMatch);
   $("btn-cmd-resign-cancel")?.addEventListener("click", () => $("cmd-resign-modal")?.classList.add("hidden"));
   $("btn-cmd-resign-close")?.addEventListener("click", () => $("cmd-resign-modal")?.classList.add("hidden"));
-  $("btn-cmd-resign-confirm")?.addEventListener("click", () => void performExitMatch({ resigned: true }));
-  $("btn-cmd-victory-exit").addEventListener("click", () => void performExitMatch({ resigned: false }));
+  $("btn-cmd-resign-lobby")?.addEventListener("click", () => void returnToWaitingRoomFromMatch());
+  $("btn-cmd-resign-confirm")?.addEventListener("click", () => {
+    $("cmd-resign-modal")?.classList.add("hidden");
+    sendWs({ type: "resign_match" });
+  });
+  $("btn-cmd-victory-exit").addEventListener("click", () => void returnToWaitingRoomFromMatch());
+  $("btn-sv-yes")?.addEventListener("click", () => sendWs({ type: "surrender_vote", agree: true }));
+  $("btn-sv-no")?.addEventListener("click", () => sendWs({ type: "surrender_vote", agree: false }));
 
   // Armory & Per-Bot Config & Confirmed Delete
   $("btn-armory-back").addEventListener("click", () => navigateTo(state.returnScreen === "room" && !state.room ? "home" : state.returnScreen));

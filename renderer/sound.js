@@ -268,6 +268,23 @@
         });
       } else if (name === "ready") {
         playReadyChord();
+      } else if (name === "matchFound") {
+        playTone({ freqStart: 329.63, freqEnd: 329.63, duration: 0.22, type: "triangle", gain: 0.16 });
+        setTimeout(() => playTone({ freqStart: 440, freqEnd: 440, duration: 0.24, type: "triangle", gain: 0.17 }), 90);
+        setTimeout(() => {
+          playTone({ freqStart: 554.37, freqEnd: 554.37, duration: 0.42, type: "triangle", gain: 0.16 });
+          playTone({ freqStart: 659.25, freqEnd: 659.25, duration: 0.48, type: "sine", gain: 0.16 });
+        }, 185);
+      } else if (name === "lockIn") {
+        playTone({ freqStart: 155, freqEnd: 62, duration: 0.18, type: "sawtooth", gain: 0.18 });
+        setTimeout(() => playTone({ freqStart: 880, freqEnd: 1174.66, duration: 0.26, type: "triangle", gain: 0.15 }), 40);
+      } else if (name === "tickWarn") {
+        const urgent = arg === true;
+        playTone({ freqStart: urgent ? 880 : 620, freqEnd: urgent ? 620 : 480, duration: 0.075, type: "square", gain: urgent ? 0.08 : 0.05 });
+      } else if (name === "reveal") {
+        playWhoosh();
+        playTone({ freqStart: 130, freqEnd: 52, duration: 0.55, type: "sawtooth", gain: 0.2 });
+        setTimeout(() => playTone({ freqStart: 523.25, freqEnd: 523.25, duration: 0.48, type: "triangle", gain: 0.14 }), 140);
       } else if (SFX_CLIPS[name]) {
         playClip(name);
       }

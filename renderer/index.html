@@ -248,10 +248,7 @@
           <div class="party-slots-grid" id="party-slots-grid"></div>
 
           <div class="ranked-party-actions">
-            <button class="mode-bar-btn blue sfx-hover" id="btn-ranked-squad">SẮP XẾP ĐỘI HÌNH</button>
-            <button class="mode-bar-btn blue sfx-hover" id="btn-ranked-preset">ÁP DỤNG PRESET</button>
-            <button class="mode-bar-btn blue sfx-hover" id="btn-ranked-armory">KHO BOT</button>
-            <button class="btn-danger sfx-hover hidden" id="btn-ranked-leave-party" style="padding:12px 18px;font-size:13px;">RỜI TỔ ĐỘI</button>
+            <button class="btn-danger sfx-hover hidden" id="btn-ranked-leave-party" style="padding:10px 18px;font-size:12px;">RỜI TỔ ĐỘI</button>
           </div>
         </div>
 
@@ -281,8 +278,16 @@
       </div>
 
       <footer class="ranked-bottom-bar">
-        <div class="cta-note" id="ranked-cta-note">Sẵn sàng — Ghép tự động 60 vs 60 hai nửa bản đồ</div>
-        <button class="start-game-btn gold sfx-hover" id="btn-ranked-find">TÌM TRẬN</button>
+        <button type="button" class="corner-armory-pill sfx-hover" id="ranked-armory-pill" title="Xem hoặc nạp thêm bot trong Kho Bot">
+          <span class="cap-dot"></span>
+          <span class="cap-label">KHO BOT</span>
+          <strong id="ranked-armory-count">0</strong>
+          <span class="cap-chips" id="ranked-armory-chips"></span>
+        </button>
+        <div class="ranked-bottom-right">
+          <div class="cta-note" id="ranked-cta-note">Sẵn sàng — Ghép tự động 60 vs 60 hai nửa bản đồ</div>
+          <button class="start-game-btn gold sfx-hover" id="btn-ranked-find">TÌM TRẬN</button>
+        </div>
       </footer>
     </section>
 
@@ -471,12 +476,20 @@
       </div>
 
       <footer class="room-bottom-bar">
-        <div class="room-chat-box">
-          <div class="chat-feed" id="chat-feed"></div>
-          <form class="chat-form" id="chat-form">
-            <input type="text" id="chat-input" placeholder="Nhắn tin trong phòng..." maxlength="200" />
-            <button type="submit" class="chat-send-btn sfx-hover">GỬI</button>
-          </form>
+        <div class="room-bottom-left">
+          <div class="room-chat-box">
+            <div class="chat-feed" id="chat-feed"></div>
+            <form class="chat-form" id="chat-form">
+              <input type="text" id="chat-input" placeholder="Nhắn tin trong phòng..." maxlength="200" />
+              <button type="submit" class="chat-send-btn sfx-hover">GỬI</button>
+            </form>
+          </div>
+          <button type="button" class="corner-armory-pill sfx-hover" id="room-armory-pill" title="Xem hoặc nạp thêm bot trong Kho Bot">
+            <span class="cap-dot"></span>
+            <span class="cap-label">KHO BOT</span>
+            <strong id="room-armory-count">0</strong>
+            <span class="cap-chips" id="room-armory-chips"></span>
+          </button>
         </div>
 
         <div class="room-cta-cluster">
@@ -515,6 +528,116 @@
             <button class="btn-gold sfx-hover" id="btn-return-lobby">Tiếp tục</button>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 6: KHÂU CHỌN QUÂN (Champion Select / Blind Pick 45s)
+         ============================================================ -->
+    <section class="screen draft-screen" id="screen-draft">
+      <header class="draft-top-bar">
+        <div class="draft-top-left">
+          <span class="draft-mode-badge" id="draft-mode-badge">COMMANDER RTS</span>
+          <div class="draft-map-badge" id="draft-map-badge">ĐỒNG CỎ · LARGE 960</div>
+        </div>
+
+        <div class="draft-timer-cluster" id="draft-timer-cluster">
+          <div class="draft-phase-sub" id="draft-phase-sub">CHỌN QUÂN &amp; PHÂN BỔ ĐỘI HÌNH</div>
+          <div class="draft-timer-num" id="draft-timer-num">45</div>
+          <div class="draft-timer-track">
+            <div class="draft-timer-bar-fill" id="draft-timer-bar-fill"></div>
+          </div>
+        </div>
+
+        <div class="draft-top-right">
+          <div class="draft-lock-count" id="draft-lock-count">0 / 2 ĐÃ KHÓA</div>
+          <button class="icon-btn sfx-hover" id="btn-draft-audio" title="Âm thanh">
+            <span class="eq-bars eq-sync"><i></i><i></i><i></i></span>
+          </button>
+          <button class="icon-btn gear-btn sfx-hover" id="btn-draft-settings" title="Cài đặt">
+            <img src="assets/img/cog.svg" alt="Cài đặt" />
+          </button>
+          <button class="cmd-resign-btn sfx-hover" id="btn-draft-leave">Rời Draft</button>
+        </div>
+      </header>
+
+      <div class="draft-stage">
+        <!-- Left: Ally Faction Roster -->
+        <aside class="draft-col ally">
+          <div class="draft-col-head">
+            <span id="draft-ally-title">PHE TA</span>
+            <strong id="draft-ally-cap">0 / 60</strong>
+          </div>
+          <div class="draft-roster-list" id="draft-ally-list"></div>
+        </aside>
+
+        <!-- Center: Army Allocator + Champion Bot Grid -->
+        <main class="draft-center">
+          <div class="draft-deck-box">
+            <div class="draft-deck-head">
+              <div>
+                <div class="panel-eyebrow">ĐỘI HÌNH RA TRẬN CỦA BẠN</div>
+                <div class="draft-my-counter" id="draft-my-counter">0 / 60 BOT</div>
+              </div>
+              <div class="draft-quick-tools">
+                <div class="btn-row" id="draft-preset-chips"></div>
+                <button type="button" class="btn-ghost-sm sfx-hover" id="btn-draft-even">Chia đều</button>
+                <button type="button" class="btn-ghost-sm sfx-hover" id="btn-draft-clear">Đặt lại</button>
+              </div>
+            </div>
+            <div class="squad-ratio-bar" id="draft-my-ratio-bar"></div>
+            <div class="draft-active-rows" id="draft-active-rows"></div>
+          </div>
+
+          <div class="draft-champ-box">
+            <div class="draft-champ-head">
+              <span>CHỌN BOT TỪ KHO (BẤM THẺ ĐỂ THÊM NHANH)</span>
+              <span class="muted" id="draft-champ-hint">Chuột trái +5 · Đủ quân bấm Khóa Đội Hình</span>
+            </div>
+            <div class="draft-champ-grid" id="draft-champ-grid"></div>
+          </div>
+        </main>
+
+        <!-- Right: Enemy / Other Factions (Blind Pick masked) -->
+        <aside class="draft-col enemy">
+          <div class="draft-col-head">
+            <span id="draft-enemy-title">PHE ĐỊCH</span>
+            <strong class="muted" id="draft-enemy-cap">BLIND PICK</strong>
+          </div>
+          <div class="draft-roster-list" id="draft-enemy-list"></div>
+        </aside>
+      </div>
+
+      <footer class="draft-bottom-bar">
+        <div class="draft-chat-box">
+          <div class="chat-feed" id="draft-chat-feed"></div>
+          <form class="chat-form" id="draft-chat-form">
+            <input type="text" id="draft-chat-input" placeholder="Chat riêng trong phe..." maxlength="200" />
+            <button type="submit" class="chat-send-btn sfx-hover">GỬI</button>
+          </form>
+        </div>
+
+        <div class="draft-lock-cluster">
+          <div class="cta-note" id="draft-lock-hint">Chọn bot để bắt đầu khóa đội hình</div>
+          <button type="button" class="start-game-btn gold draft-lock-btn sfx-hover" id="btn-draft-lock">KHÓA ĐỘI HÌNH</button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 7: LỘ DIỆN ĐỘI HÌNH VS (3-Second Showcase)
+         ============================================================ -->
+    <section class="screen vs-reveal-screen" id="screen-vs-reveal">
+      <div class="vs-top-banner">
+        <span class="draft-mode-badge" id="vs-mode-banner">COMMANDER RTS</span>
+        <div class="vs-map-banner" id="vs-map-banner">ĐỒNG CỎ · LARGE 960</div>
+      </div>
+
+      <div class="vs-factions-stage" id="vs-factions-stage"></div>
+
+      <div class="vs-bottom-bar">
+        <div class="vs-countdown-num" id="vs-countdown-num">3</div>
+        <div class="vs-status-text" id="vs-status-text">Đang khởi tạo chiến trường &amp; nạp đội hình...</div>
       </div>
     </section>
 
@@ -614,17 +737,33 @@
         </div>
       </div>
 
+      <!-- Floating Team Surrender Vote Widget -->
+      <div class="cmd-surrender-vote hidden" id="cmd-surrender-vote">
+        <div class="sv-head">
+          <strong>BỎ PHIẾU ĐẦU HÀNG</strong>
+          <span id="sv-timer">20s</span>
+        </div>
+        <div class="sv-sub" id="sv-sub">Đề xuất đầu hàng (cần 4/5 đồng ý)</div>
+        <div class="sv-pips" id="sv-pips"></div>
+        <div class="sv-bar-track"><div class="sv-bar-fill" id="sv-bar-fill"></div></div>
+        <div class="sv-actions" id="sv-actions">
+          <button type="button" class="btn-danger sfx-hover" id="btn-sv-yes">ĐỒNG Ý</button>
+          <button type="button" class="btn-ghost-sm sfx-hover" id="btn-sv-no">TỪ CHỐI</button>
+        </div>
+      </div>
+
       <!-- Resign / Leave Match Confirmation Modal -->
       <div class="modal-backdrop hidden" id="cmd-resign-modal">
         <div class="modal-card game-modal compact-modal">
           <div class="modal-header">
-            <h3>XÁC NHẬN ĐẦU HÀNG / THOÁT TRẬN</h3>
+            <h3 id="cmd-resign-title">XÁC NHẬN ĐẦU HÀNG</h3>
             <button class="modal-close-btn sfx-hover" id="btn-cmd-resign-close">✕</button>
           </div>
-          <p style="line-height:1.55;">Toàn bộ bot đang chạy trên máy của bạn sẽ dừng lại và bạn sẽ rời khỏi trận đấu này.</p>
+          <p id="cmd-resign-desc" style="line-height:1.55;">Toàn bộ bot phe bạn sẽ rút khỏi trận đấu này và bạn sẽ quay về phòng chờ.</p>
           <div class="modal-actions">
             <button class="btn-ghost sfx-hover" id="btn-cmd-resign-cancel">Hủy</button>
-            <button class="btn-danger sfx-hover" id="btn-cmd-resign-confirm">Đầu Hàng &amp; Thoát</button>
+            <button class="btn-ghost sfx-hover hidden" id="btn-cmd-resign-lobby">Về Phòng Chờ</button>
+            <button class="btn-danger sfx-hover" id="btn-cmd-resign-confirm">Đầu Hàng &amp; Về Phòng Chờ</button>
           </div>
         </div>
       </div>
@@ -1058,6 +1197,27 @@
       <div class="modal-actions">
         <button class="btn-ghost sfx-hover" data-close="confirm-delete-modal">Hủy</button>
         <button class="btn-danger sfx-hover" id="btn-confirm-delete-yes">Xóa vĩnh viễn</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Match Found Ready Check Modal (10s) -->
+  <div class="modal-backdrop hidden" id="match-accept-modal">
+    <div class="mac-card">
+      <div class="mac-ring-wrap">
+        <svg class="mac-ring-svg" viewBox="0 0 120 120">
+          <circle class="mac-ring-bg" cx="60" cy="60" r="52" />
+          <circle class="mac-ring-progress" id="mac-ring-progress" cx="60" cy="60" r="52" />
+        </svg>
+        <div class="mac-timer-num" id="mac-timer-num">10</div>
+      </div>
+      <div class="header-eyebrow">ĐÃ TÌM THẤY TRẬN ĐẤU</div>
+      <h2 id="mac-mode-title">ĐẤU HẠNG — COMMANDER</h2>
+      <p class="mac-sub-text" id="mac-sub-text">Chấp nhận để tiến vào Khâu Chọn Quân (45s)</p>
+      <div class="mac-pips" id="mac-pips"></div>
+      <div class="mac-actions">
+        <button type="button" class="btn-ghost sfx-hover" id="btn-mac-decline">TỪ CHỐI</button>
+        <button type="button" class="start-game-btn gold mac-accept-btn sfx-hover" id="btn-mac-accept">CHẤP NHẬN</button>
       </div>
     </div>
   </div>
