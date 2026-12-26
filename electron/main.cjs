@@ -20,6 +20,9 @@ async function initCore() {
 
     const userDataFile = path.join(app.getPath("userData"), "registry.json");
     registry = new regMod.BotRegistry(userDataFile);
+    const rawBuiltinDir = path.join(__dirname, "..", "builtin-bots");
+    const unpackedBuiltinDir = rawBuiltinDir.replace("app.asar", "app.asar.unpacked");
+    registry.ensureBuiltinBots(fs.existsSync(unpackedBuiltinDir) ? unpackedBuiltinDir : rawBuiltinDir);
     validateBotFn = valMod.validateBot;
     resolveNodeFn = launchMod.resolveNodeExecutable;
 

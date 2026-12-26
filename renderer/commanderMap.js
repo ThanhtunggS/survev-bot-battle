@@ -353,16 +353,24 @@
 
     _getTacticalMapKeyCode() {
       const kb = this.keybinds || {};
+      if (kb.TacticalMap === null) return 0;
       return kb.TacticalMap && kb.TacticalMap.type === 1 && Number(kb.TacticalMap.code) > 0
         ? Number(kb.TacticalMap.code)
         : 71;
     }
 
-    _getCancelOrdersKeyCode() {
+    _getCancelOrdersBind() {
       const kb = this.keybinds || {};
-      return kb.CancelOrders && kb.CancelOrders.type === 1 && Number(kb.CancelOrders.code) > 0
-        ? Number(kb.CancelOrders.code)
-        : 90; // Z (keeps Survev native X = Cancel Heal untouched!)
+      if (kb.CancelOrders === null) return null;
+      if (kb.CancelOrders && kb.CancelOrders.type > 0) {
+        return { type: Number(kb.CancelOrders.type), code: Number(kb.CancelOrders.code) };
+      }
+      return { type: 1, code: 90 }; // Z (keeps Survev native X = Cancel Heal untouched!)
+    }
+
+    _getCancelOrdersKeyCode() {
+      const b = this._getCancelOrdersBind();
+      return b && b.type === 1 && b.code > 0 ? b.code : 0;
     }
 
     _formatKeyLabel(code) {
@@ -373,12 +381,21 @@
       return sp[c] || `Key${c}`;
     }
 
+    _formatBindLabel(bind) {
+      if (!bind || !bind.type) return "—";
+      if (bind.type === 2) {
+        return bind.code === 0 ? "Chuột Trái" : bind.code === 2 ? "Chuột Phải" : bind.code === 1 ? "Chuột Giữa" : `M${bind.code}`;
+      }
+      if (bind.type === 3) return bind.code > 0 ? "Cuộn ↓" : "Cuộn ↑";
+      return this._formatKeyLabel(bind.code);
+    }
+
     _syncCancelOrdersKeyHint() {
-      const lbl = this._formatKeyLabel(this._getCancelOrdersKeyCode());
+      const lbl = this._formatBindLabel(this._getCancelOrdersBind());
       const freeBtn = document.getElementById("btn-cmd-free-stance");
       if (freeBtn) {
-        freeBtn.textContent = `[${lbl}] Tự Do`;
-        freeBtn.title = `Dừng lệnh chỉ thị cho tất cả bot (${lbl})`;
+        freeBtn.textContent = lbl === "—" ? "Tự Do" : `[${lbl}] Tự Do`;
+        freeBtn.title = lbl === "—" ? "Dừng lệnh chỉ thị cho tất cả bot" : `Dừng lệnh chỉ thị cho tất cả bot (${lbl})`;
       }
       this._syncObserverModeUI();
     }
@@ -386,6 +403,9 @@
     cancelAllMyOrders() {
       if (!this.active || this.viewOnly || !this.view) return;
       if (this.view.phase === "deployment") return;
+      const now = performance.now();
+      if (this._lastCancelAllTs && now - this._lastCancelAllTs < 150) return;
+      this._lastCancelAllTs = now;
       const myAllies = this._getMyAllies();
       const ordered = myAllies.filter((a) => a.order && a.order.stance !== "free");
       const baseOrderId = this.orderSeq++;
@@ -568,8 +588,9 @@
       if (screen) screen.classList.toggle("observer-mode", this.viewOnly);
       if (obsBar) obsBar.classList.toggle("hidden", !this.viewOnly);
       if (hint) {
-        const zLbl = this._formatKeyLabel(this._getCancelOrdersKeyCode());
-        const gLbl = this._formatKeyLabel(this._getTacticalMapKeyCode());
+        const zLbl = this._formatBindLabel(this._getCancelOrdersBind());
+        const gCode = this._getTacticalMapKeyCode();
+        const gLbl = gCode ? this._formatKeyLabel(gCode) : "—";
         hint.textContent = this.viewOnly
           ? `Chế độ Quan Sát · Kéo trái: Di chuyển bản đồ · Đúp chuột bot: Xem cận cảnh · ${gLbl}: Bản đồ`
           : this.isWarGeneralMode
@@ -1998,10 +2019,10 @@
         }
         this.keysDown.add(k);
 
-        if (e.keyCode === this._getTacticalMapKeyCode()) {
+        if (this._getTacticalMapKeyCode() > 0 && e.keyCode === this._getTacticalMapKeyCode()) {
           e.preventDefault();
           this.toggleTacticalMap();
-        } else if (!this.viewOnly && e.keyCode === this._getCancelOrdersKeyCode()) {
+        } else if (!this.viewOnly && this._getCancelOrdersKeyCode() > 0 && e.keyCode === this._getCancelOrdersKeyCode()) {
           e.preventDefault();
           this.cancelAllMyOrders();
         } else if (k === "escape") {
@@ -2071,6 +2092,13 @@
           const sy = e.clientY - rect.top;
           const w = this.screenToWorld(sx, sy);
           this.pointerScreen = { x: sx, y: sy };
+
+          const cancelBind = this._getCancelOrdersBind();
+          if (!this.viewOnly && cancelBind && cancelBind.type === 2 && e.button === cancelBind.code) {
+            e.preventDefault();
+            this.cancelAllMyOrders();
+            return;
+          }
 
           if (e.button === 2) {
             if (this.viewOnly) return;

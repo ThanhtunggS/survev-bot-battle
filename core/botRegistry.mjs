@@ -58,6 +58,7 @@ export const DEFAULT_KEYBINDS = {
     UsePainkiller: { type: 1, code: 48 },  // 0
     CommandMenu: { type: 2, code: 2 },     // Right Mouse (replaces Survev Emote!)
     TacticalMap: { type: 1, code: 71 },    // G
+    CancelOrders: { type: 1, code: 90 },   // Z (keeps native Survev X = Cancel Heal!)
     EmoteMenu: { type: 1, code: 67 },      // C
 };
 
@@ -70,6 +71,7 @@ export const DEFAULT_SETTINGS = {
     avatarFrame: "gold",
     bio: "Chỉ huy Chiến trường Survev",
     favoriteBotIds: [],
+    dismissedBuiltinIds: [],
     friends: [],
     stats: { matches: 0, wins: 0 },
     graphics: { ...DEFAULT_GRAPHICS },
@@ -97,6 +99,7 @@ function normalizeSettings(raw = {}) {
         keybinds: { ...DEFAULT_KEYBINDS, ...(raw.keybinds && typeof raw.keybinds === "object" ? raw.keybinds : {}) },
         stats: { matches: 0, wins: 0, ...(raw.stats || {}) },
         favoriteBotIds: Array.isArray(raw.favoriteBotIds) ? raw.favoriteBotIds.slice(0, 3) : [],
+        dismissedBuiltinIds: Array.isArray(raw.dismissedBuiltinIds) ? raw.dismissedBuiltinIds.filter((x) => typeof x === "string") : [],
         friends: Array.isArray(raw.friends) ? raw.friends : [],
         presets: Array.isArray(raw.presets) && raw.presets.length > 0
             ? raw.presets.slice(0, 6).map((p, i) => ({
@@ -273,11 +276,97 @@ export class BotRegistry {
         return { ok: true, bot: normalizeBotRecord(bot) };
     }
 
+    ensureBuiltinBots(builtinRootDir) {
+        if (!builtinRootDir) return [];
+        const stdDir = path.resolve(builtinRootDir, "standard_bot");
+        const stdEntry = path.join(stdDir, "index.mjs");
+        if (!fs.existsSync(stdEntry)) return [];
+
+        const BUILTIN_ID = "builtin_standard_bot";
+        const existingIdx = this.data.bots.findIndex(
+            (b) => b.id === BUILTIN_ID || path.resolve(b.path || "") === stdDir,
+        );
+        const now = Date.now();
+
+        if (existingIdx >= 0) {
+            const cur = normalizeBotRecord(this.data.bots[existingIdx]);
+            const pathChanged = cur.path !== stdDir || cur.entryFile !== stdEntry || cur.cwd !== stdDir;
+            if (pathChanged || !cur.builtin || !cur.commanderReady) {
+                this.data.bots[existingIdx] = {
+                    ...cur,
+                    builtin: true,
+                    path: stdDir,
+                    entryFile: stdEntry,
+                    cwd: stdDir,
+                    botRole: "norl",
+                    commanderReady: true,
+                    commanderProtocol: "survev_bot_core_v2",
+                    updatedAt: now,
+                };
+                this._save();
+            }
+            return [normalizeBotRecord(this.data.bots[existingIdx])];
+        }
+
+        const dismissed = Array.isArray(this.data.settings.dismissedBuiltinIds)
+            ? this.data.settings.dismissedBuiltinIds
+            : [];
+        // If user deliberately deleted Standard_Bot while keeping other bots, respect their choice;
+        // if Armory is empty (0 bots), always provide Standard_Bot so they can play immediately.
+        if (dismissed.includes(BUILTIN_ID) && this.data.bots.length > 0) {
+            return [];
+        }
+
+        const record = {
+            id: BUILTIN_ID,
+            name: "Standard_Bot",
+            builtin: true,
+            language: "javascript",
+            mode: "native_survev_js",
+            path: stdDir,
+            entryFile: stdEntry,
+            command: null,
+            cwd: stdDir,
+            env: {},
+            botRole: "norl",
+            commanderReady: true,
+            commanderProtocol: "survev_bot_core_v2",
+            protocolVersion: 1029,
+            lastChecks: {
+                contractDetected: true,
+                runtimeAvailable: true,
+                wsConnected: true,
+                joinProtocolOk: true,
+                joinTokenMatched: true,
+                inputReceived: true,
+            },
+            config: {
+                ...DEFAULT_BOT_CONFIG,
+                displayName: "Standard Bot",
+                color: "#38bdf8",
+                extraEnv: {},
+            },
+            verifiedAt: now,
+            createdAt: now,
+            updatedAt: now,
+        };
+        this.data.bots.unshift(record);
+        this.data.settings.dismissedBuiltinIds = dismissed.filter((x) => x !== BUILTIN_ID);
+        this._save();
+        return [normalizeBotRecord(record)];
+    }
+
     removeBot(id) {
+        const target = this.data.bots.find((b) => b.id === id);
         const before = this.data.bots.length;
         this.data.bots = this.data.bots.filter((b) => b.id !== id);
         if (this.data.bots.length === before) {
             return { ok: false, error: "Không tìm thấy bot để xóa." };
+        }
+        if (target?.builtin || id === "builtin_standard_bot") {
+            const set = new Set(this.data.settings.dismissedBuiltinIds || []);
+            set.add(id);
+            this.data.settings.dismissedBuiltinIds = [...set];
         }
         this.data.settings.favoriteBotIds = this.data.settings.favoriteBotIds.filter((fid) => fid !== id);
         this._save();
@@ -320,6 +409,9 @@ export class BotRegistry {
         }
         if (patch.graphics && typeof patch.graphics === "object") {
             next.graphics = { ...cur.graphics, ...patch.graphics };
+        }
+        if (patch.keybinds && typeof patch.keybinds === "object") {
+            next.keybinds = { ...cur.keybinds, ...patch.keybinds };
         }
         if (patch.botRuntime && typeof patch.botRuntime === "object") {
             const r = { ...cur.botRuntime, ...patch.botRuntime };

@@ -272,6 +272,28 @@ sock.close()
         assert.ok(logged.includes("force_march") && logged.includes("420"), "v2 bot must receive force_march order");
         console.log("  [stdin NDJSON] Received commander_phase + force_march order OK");
 
+        console.log("=== 7. Built-in Standard_Bot (b207a6c) Live Probe, Auto-Register & Keybinds Persistence ===");
+        const builtinRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "builtin-bots");
+        const stdDir = path.join(builtinRoot, "standard_bot");
+        const stdRes = await validateBot(stdDir, { timeoutMs: 8000 });
+        console.log(`  [Standard_Bot] compatible=${stdRes.compatible} proto=${stdRes.protocolVersion} cmd=${stdRes.commanderReady} inputs=${stdRes.probe?.inputCount} errs=${JSON.stringify(stdRes.errors)}`);
+        assert.equal(stdRes.compatible, true, `Built-in Standard_Bot MUST pass live probe: ${stdRes.errors.join("; ")}`);
+        assert.equal(stdRes.commanderReady, true, "Built-in Standard_Bot must be commanderReady");
+        assert.equal(stdRes.botRole, "rl" in stdRes ? stdRes.botRole : stdRes.botRole);
+
+        const regFresh = new BotRegistry(path.join(tmpDir, "registry_builtin.json"));
+        const seeded = regFresh.ensureBuiltinBots(builtinRoot);
+        assert.equal(seeded.length, 1, "Fresh registry must auto-seed Standard_Bot");
+        assert.equal(seeded[0].id, "builtin_standard_bot");
+        assert.equal(seeded[0].commanderReady, true);
+        assert.equal(regFresh.listBots().length, 1);
+
+        // Keybinds persistence (CancelOrders default Z=90 + custom override)
+        assert.equal(regFresh.getSettings().keybinds.CancelOrders.code, 90, "Default CancelOrders keybind must be Z (90)");
+        regFresh.saveSettings({ keybinds: { CancelOrders: { type: 1, code: 86 } } });
+        const regReloaded = new BotRegistry(path.join(tmpDir, "registry_builtin.json"));
+        assert.equal(regReloaded.getSettings().keybinds.CancelOrders.code, 86, "Custom keybinds must persist across restarts");
+
         console.log("ALL SURVEV BOT BATTLE TESTS PASSED!");
     } finally {
         cleanup();

@@ -25,10 +25,14 @@
       "electron/**/*",
       "renderer/**/*",
       "core/**/*",
+      "builtin-bots/**/*",
       "BOT_CONTRACT.md",
       "update_potential.md",
       "package.json",
       "LICENSE"
+    ],
+    "asarUnpack": [
+      "builtin-bots/**/*"
     ],
     "win": {
       "target": [
