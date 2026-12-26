@@ -2020,12 +2020,18 @@ html, body {
 }
 .cmd-screen.war-general-play #cmd-squad-dock,
 .cmd-screen.war-general-play .cmd-bottom-bar,
-.cmd-screen.war-general-play #cmd-minimap-wrap,
 .cmd-screen.war-general-play #cmd-deploy-banner,
 .cmd-screen.war-general-play #cmd-spectate-bar {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.14s ease;
+}
+.cmd-screen.war-general-play .cmd-minimap-wrap {
+  z-index: 12;
+  pointer-events: auto;
+  opacity: 0.94;
+  bottom: 16px;
+  left: 16px;
 }
 .cmd-screen.war-general-play #cmd-top-bar {
   z-index: 12;

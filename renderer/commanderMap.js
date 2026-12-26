@@ -172,6 +172,7 @@
       this.anchorDragSquad = null; // { unitIds, startPosMap, origCx, origCy }
       this.brushPoints = []; // [{ x, y }]
       this.keysDown = new Set();
+      this._heldForwardedKeys = new Set();
       this.spaceHeld = false;
 
       // Radial Wheel
@@ -290,6 +291,7 @@
       this.liveFallbackFollowId = 0;
       this.detentCount = 0;
       this.detentBot = null;
+      this._heldForwardedKeys.clear();
       this.closeRadial();
       this._hideLiveFrame();
       this._syncBrushUI();
@@ -322,7 +324,8 @@
       this._updateTierBadge();
       this._startLoop();
 
-      // Pre-connect War General playable iframe so combat transition is instant (<16ms)!
+      // Pre-connect War General playable iframe so combat transition is instant (<16ms)
+      // and keep it un-hidden (z-index: 0, opacity: 0) so WebGL/WS never pause!
       if (this.isWarGeneralMode && this.generalToken && this.generalWsUrl && this.embedBaseUrl && this.liveFrame) {
         const params = new URLSearchParams({
           embed: "war_general",
@@ -331,8 +334,27 @@
           name: this.commanderName || "Chỉ huy",
         });
         this.liveConnectedGameId = gameId || this.lastGameId;
+        this.liveFrame.classList.remove("hidden", "live-visible");
         this.liveFrame.src = `${this.embedBaseUrl}/?${params.toString()}`;
       }
+    }
+
+    _getMoveKeyCodes() {
+      const kb = this.keybinds || {};
+      const getCode = (name, def) => (kb[name] && kb[name].type === 1 && Number(kb[name].code) > 0 ? Number(kb[name].code) : def);
+      return new Set([
+        getCode("MoveUp", 87),
+        getCode("MoveDown", 83),
+        getCode("MoveLeft", 65),
+        getCode("MoveRight", 68),
+      ]);
+    }
+
+    _getTacticalMapKeyCode() {
+      const kb = this.keybinds || {};
+      return kb.TacticalMap && kb.TacticalMap.type === 1 && Number(kb.TacticalMap.code) > 0
+        ? Number(kb.TacticalMap.code)
+        : 71;
     }
 
     applyKeybinds(keybinds) {
@@ -345,12 +367,18 @@
     enterPlayMode() {
       if (!this.isWarGeneralMode || !this.active) return;
       this.viewMode = "play";
+      this.keysDown.clear();
+      const carryKeys = [...this._heldForwardedKeys];
+      this._heldForwardedKeys.clear();
       this.closeRadial();
       const screen = document.getElementById("screen-commander-battle");
       if (screen) screen.classList.add("war-general-play");
       this.liveFrame?.classList.remove("hidden");
       this.liveFrame?.classList.add("live-visible");
       try {
+        if (carryKeys.length > 0) {
+          this.liveFrame?.contentWindow?.postMessage({ type: "cmd_preserve_move_keys", keys: carryKeys }, "*");
+        }
         this.liveFrame?.contentWindow?.postMessage({ type: "cmd_set_visible", visible: true }, "*");
         this.liveFrame?.contentWindow?.postMessage({ type: "cmd_apply_keybinds", keybinds: this.keybinds }, "*");
         this.liveFrame?.contentWindow?.postMessage({ type: "cmd_focus_game" }, "*");
@@ -359,26 +387,49 @@
       this._updateTierBadge();
     }
 
-    exitPlayModeToMap() {
+    exitPlayModeToMap(opts = {}) {
       if (this.viewMode !== "play") return;
       this.viewMode = "map";
       this.closeRadial();
+      const carryKeys = Array.isArray(opts?.carryKeys)
+        ? opts.carryKeys.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+        : [];
+      for (const kc of carryKeys) {
+        this._heldForwardedKeys.add(kc);
+      }
       const screen = document.getElementById("screen-commander-battle");
       if (screen) screen.classList.remove("war-general-play");
-      this._hideLiveFrame();
-      const myGen = (this.view?.allies || []).find((a) => a.isWarGeneral && a.commanderId === this.myId);
-      if (myGen) {
-        this.cam.x = myGen.pos.x;
-        this.cam.y = myGen.pos.y;
+      // Keep #cmd-live-frame ALIVE underneath (z-index: 0, opacity: 0, NOT display:none)
+      // so forwarded WASD keys keep walking the War General seamlessly while Tactical Map is open!
+      this.liveFrame?.classList.remove("live-visible");
+      this.liveFrame?.classList.remove("hidden");
+      try {
+        if (carryKeys.length > 0) {
+          this.liveFrame?.contentWindow?.postMessage({ type: "cmd_preserve_move_keys", keys: carryKeys }, "*");
+        }
+        this.liveFrame?.contentWindow?.postMessage({ type: "cmd_set_visible", visible: false }, "*");
+      } catch { /* ignore */ }
+      try { window.focus(); } catch { /* ignore */ }
+      if (opts && opts.centerOnPos) {
+        this.cam.x = opts.centerOnPos.x;
+        this.cam.y = opts.centerOnPos.y;
         this.cam.zoom = Math.max(1.35, this.cam.zoom);
         this._clampCam();
+      } else {
+        const myGen = (this.view?.allies || []).find((a) => a.isWarGeneral && a.commanderId === this.myId);
+        if (myGen) {
+          this.cam.x = myGen.pos.x;
+          this.cam.y = myGen.pos.y;
+          this.cam.zoom = Math.max(1.35, this.cam.zoom);
+          this._clampCam();
+        }
       }
       this._updateTierBadge();
     }
 
-    toggleTacticalMap() {
+    toggleTacticalMap(opts = {}) {
       if (this.isWarGeneralMode) {
-        if (this.viewMode === "play") this.exitPlayModeToMap();
+        if (this.viewMode === "play") this.exitPlayModeToMap(opts);
         else this.enterPlayMode();
       } else {
         this.toggleSpectateMode();
@@ -388,6 +439,7 @@
     close() {
       this.active = false;
       this.isWarGeneralMode = false;
+      this._heldForwardedKeys.clear();
       const screen = document.getElementById("screen-commander-battle");
       if (screen) screen.classList.remove("war-general-play");
       this.closeRadial();
@@ -434,7 +486,9 @@
       if (hint) {
         hint.textContent = this.viewOnly
           ? "Chế độ Quan Sát · Kéo trái: Di chuyển bản đồ · Đúp chuột bot: Xem cận cảnh · G: Bản đồ"
-          : "Trái: Chọn / Đưa quân · Giữ Phải: Menu lệnh · Shift+Kéo Phải: Vẽ đội hình · Đúp chuột: Cận cảnh · G: Bản đồ";
+          : this.isWarGeneralMode
+            ? "WASD: Di chuyển Tướng · Trái: Chọn / Đưa quân · Giữ Phải: Menu lệnh · Shift+Kéo Phải: Vẽ đội hình · G: Vào bắn"
+            : "Trái: Chọn / Đưa quân · Giữ Phải: Menu lệnh · Shift+Kéo Phải: Vẽ đội hình · Đúp chuột: Cận cảnh · G: Bản đồ";
       }
     }
 
@@ -452,6 +506,8 @@
        EMBEDDED LIVE SURVEV SPECTATE BRIDGE (TIER 3)
        ============================================================ */
     async enterSpectate(playerId = 0) {
+      // War General players fight on the battlefield directly and cannot spectate bot POVs
+      if (this.isWarGeneralMode) return;
       if (!this.active || !this.view) return;
       const pool = this.viewOnly ? (this.view.allies || []) : this._getMyAllies();
       let target = playerId > 0
@@ -908,7 +964,7 @@
     _renderSquadDock() {
       const dock = document.getElementById("cmd-squad-dock");
       if (!dock) return;
-      const sig = this.squads
+      const sig = `${this.isWarGeneralMode ? "wg" : "cmd"}|` + this.squads
         .map((sq) => `${sq.key}:${sq.alive}:${Math.round(sq.avgHp / 5)}:${sq.selected ? 1 : 0}:${sq.inCombat ? 1 : 0}:${sq.marching ? 1 : 0}:${sq.holding ? 1 : 0}`)
         .join("|");
       if (sig === this._lastDockSig) return;
@@ -919,13 +975,16 @@
         const stTxt = this.viewOnly
           ? (sq.inCombat ? `🔥 ${sq.kills || 0} Kills` : `${sq.kills || 0} Kills`)
           : (sq.inCombat ? "🔥 Giao tranh" : sq.holding ? "🛡 Cố thủ" : sq.marching ? "➡ Hành quân" : "AI tự do");
+        const eyeBtn = this.isWarGeneralMode
+          ? ""
+          : `<button type="button" class="cmd-sq-eye" data-sqeye="${sq.leadId}" title="Soi cận cảnh đội ${escapeHtml(sq.label)}">👁</button>`;
         return `<div class="cmd-squad-card${sq.selected ? " selected" : ""}" data-sqkey="${escapeHtml(sq.key)}" style="--sq-color:${escapeHtml(sq.color)}">
           <div class="cmd-sq-top">
             <div class="cmd-sq-title">
               ${sq.groupNum ? `<span class="cmd-sq-key">${sq.groupNum}</span>` : ""}
               <span class="cmd-sq-name">${escapeHtml(sq.label)}</span>
             </div>
-            <button type="button" class="cmd-sq-eye" data-sqeye="${sq.leadId}" title="Soi cận cảnh đội ${escapeHtml(sq.label)}">👁</button>
+            ${eyeBtn}
           </div>
           <div class="cmd-sq-meta">
             <span>${sq.alive} quân · ${sq.avgHp}% HP</span>
@@ -940,7 +999,7 @@
           const eye = e.target.closest("[data-sqeye]");
           if (eye) {
             e.stopPropagation();
-            void this.enterSpectate(Number(eye.dataset.sqeye));
+            if (!this.isWarGeneralMode) void this.enterSpectate(Number(eye.dataset.sqeye));
             return;
           }
           const key = card.dataset.sqkey;
@@ -951,7 +1010,7 @@
             if (!e.shiftKey) this.selectedUnitIds.clear();
             sq.unitIds.forEach((id) => this.selectedUnitIds.add(id));
           }
-          if (this.lastClickTarget.kind === "squad" && this.lastClickTarget.id === key && now - this.lastClickTarget.ts < 380) {
+          if (!this.isWarGeneralMode && this.lastClickTarget.kind === "squad" && this.lastClickTarget.id === key && now - this.lastClickTarget.ts < 380) {
             void this.enterSpectate(sq.leadId);
           } else if (this.viewMode === "map") {
             this.cam.x = sq.centroid.x;
@@ -1768,7 +1827,7 @@
           return;
         }
         if (msg.type === "cmd_toggle_tactical_map") {
-          this.toggleTacticalMap();
+          this.toggleTacticalMap({ carryKeys: msg.heldMoveKeys });
           return;
         }
         if (msg.type === "cmd_radial_open") {
@@ -1814,6 +1873,16 @@
         const tag = e.target?.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
         const k = e.key.toLowerCase();
+
+        // In War General Tactical Map mode, WASD (or configured Move keys) ALWAYS control the General, NEVER pan the map!
+        if (this.isWarGeneralMode && this.viewMode === "map" && this._getMoveKeyCodes().has(e.keyCode)) {
+          this._heldForwardedKeys.add(e.keyCode);
+          try {
+            this.liveFrame?.contentWindow?.postMessage({ type: "cmd_forward_key", keyCode: e.keyCode, down: true }, "*");
+          } catch { /* ignore */ }
+          return;
+        }
+
         if (k === " ") {
           e.preventDefault();
           if (!e.repeat) this._jumpToHotspot();
@@ -1822,7 +1891,7 @@
         }
         this.keysDown.add(k);
 
-        if (k === "g") {
+        if (e.keyCode === this._getTacticalMapKeyCode()) {
           e.preventDefault();
           this.toggleTacticalMap();
         } else if (k === "escape") {
@@ -1830,12 +1899,12 @@
           if (this.brushMode) { this.brushMode = false; this._syncBrushUI(); }
           else if (this.viewMode === "spectate") this.exitSpectateToMap({ centerOnLiveCam: false });
           else { this.selectedUnitIds.clear(); this._updateHud(); this._renderSquadDock(); }
-        } else if (k === "k") {
+        } else if (k === "k" && !this.isWarGeneralMode) {
           this.spectateKillLeader();
         } else if (k === "b" && !this.viewOnly && this.view?.phase === "deployment") {
           this.brushMode = !this.brushMode;
           this._syncBrushUI();
-        } else if (k === "tab" || k === "q" || k === "e") {
+        } else if ((k === "tab" || k === "q" || k === "e") && !this.isWarGeneralMode) {
           if (this.viewMode === "spectate" || this.viewOnly) {
             e.preventDefault();
             this.stepSpectate(k === "q" ? -1 : 1);
@@ -1873,6 +1942,12 @@
       });
 
       window.addEventListener("keyup", (e) => {
+        if (this._heldForwardedKeys.has(e.keyCode)) {
+          this._heldForwardedKeys.delete(e.keyCode);
+          try {
+            this.liveFrame?.contentWindow?.postMessage({ type: "cmd_forward_key", keyCode: e.keyCode, down: false }, "*");
+          } catch { /* ignore */ }
+        }
         const k = e.key.toLowerCase();
         if (k === " ") this.spaceHeld = false;
         this.keysDown.delete(k);
@@ -2081,6 +2156,12 @@
         });
         window.addEventListener("blur", () => {
           if (this.radial.open) this.closeRadial();
+          if (this._heldForwardedKeys.size > 0) {
+            this._heldForwardedKeys.clear();
+            try {
+              this.liveFrame?.contentWindow?.postMessage({ type: "cmd_clear_keys" }, "*");
+            } catch { /* ignore */ }
+          }
           this.keysDown.clear();
           this.spaceHeld = false;
           this.dragMode = null;
@@ -2102,7 +2183,8 @@
           }
 
           // Zoom Detent at Max Tactical Zoom (3.6x) -> 2 deliberate scroll-in ticks enters Live Spectate
-          if (e.deltaY < 0 && this.cam.zoom >= MAX_TACTICAL_ZOOM - 0.04) {
+          // Disabled in War General mode (no bot spectating allowed)
+          if (!this.isWarGeneralMode && e.deltaY < 0 && this.cam.zoom >= MAX_TACTICAL_ZOOM - 0.04) {
             const near = this._findNearestMyAllyScreen(sx, sy, 120) || this._findNearestMyAllyScreen(rect.width * 0.5, rect.height * 0.5, 160);
             const now = performance.now();
             if (near) {
@@ -2153,9 +2235,14 @@
           const rect = this.minimap.getBoundingClientRect();
           const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
           const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+          const targetPos = { x: nx * this.mapW, y: (1 - ny) * this.mapH };
+          if (this.viewMode === "play") {
+            this.exitPlayModeToMap({ centerOnPos: targetPos });
+            return;
+          }
           if (this.viewMode === "spectate") this.exitSpectateToMap({ zoom: 1.5, centerOnLiveCam: false });
-          this.cam.x = nx * this.mapW;
-          this.cam.y = (1 - ny) * this.mapH;
+          this.cam.x = targetPos.x;
+          this.cam.y = targetPos.y;
           this._clampCam();
           this._updateTierBadge();
         };
@@ -2358,7 +2445,7 @@
         if (bn) {
           if (!additive) this.selectedUnitIds.clear();
           bn.unitIds.forEach((id) => this.selectedUnitIds.add(id));
-          if (this.lastClickTarget.kind === "banner" && this.lastClickTarget.id === bn.squad.key && now - this.lastClickTarget.ts < 360) {
+          if (!this.isWarGeneralMode && this.lastClickTarget.kind === "banner" && this.lastClickTarget.id === bn.squad.key && now - this.lastClickTarget.ts < 360) {
             void this.enterSpectate(bn.leadId);
           }
           this.lastClickTarget = { kind: "banner", id: bn.squad.key, ts: now };
@@ -2372,7 +2459,7 @@
       // 2. Magnetic hit-test on individual bot (24px snap!)
       const hit = this._findNearestMyAllyScreen(sx, sy, MAGNETIC_HIT_PX);
       if (hit) {
-        if (this.lastClickTarget.kind === "unit" && this.lastClickTarget.id === hit.botUnitId && now - this.lastClickTarget.ts < 360) {
+        if (!this.isWarGeneralMode && this.lastClickTarget.kind === "unit" && this.lastClickTarget.id === hit.botUnitId && now - this.lastClickTarget.ts < 360) {
           // Double-click -> Instant Live Survev Spectate!
           void this.enterSpectate(hit.id);
           this.lastClickTarget = { kind: "", id: "", ts: 0 };
@@ -2502,13 +2589,15 @@
         }
         return;
       }
-      if (this.viewMode === "spectate") return;
+      if (this.viewMode === "spectate" || this.viewMode === "play") return;
       const speed = 490 / this.cam.zoom;
       let moved = false;
-      if (this.keysDown.has("w") || this.keysDown.has("arrowup")) { this.cam.y += speed * dt; moved = true; }
-      if (this.keysDown.has("s") || this.keysDown.has("arrowdown")) { this.cam.y -= speed * dt; moved = true; }
-      if (this.keysDown.has("a") || this.keysDown.has("arrowleft")) { this.cam.x -= speed * dt; moved = true; }
-      if (this.keysDown.has("d") || this.keysDown.has("arrowright")) { this.cam.x += speed * dt; moved = true; }
+      // In War General mode, WASD controls the General character — only Arrow keys pan the Tactical Map!
+      const allowWasdPan = !this.isWarGeneralMode;
+      if ((allowWasdPan && this.keysDown.has("w")) || this.keysDown.has("arrowup")) { this.cam.y += speed * dt; moved = true; }
+      if ((allowWasdPan && this.keysDown.has("s")) || this.keysDown.has("arrowdown")) { this.cam.y -= speed * dt; moved = true; }
+      if ((allowWasdPan && this.keysDown.has("a")) || this.keysDown.has("arrowleft")) { this.cam.x -= speed * dt; moved = true; }
+      if ((allowWasdPan && this.keysDown.has("d")) || this.keysDown.has("arrowright")) { this.cam.x += speed * dt; moved = true; }
       if (moved) this._clampCam();
     }
 
@@ -3226,7 +3315,8 @@
         ctx.fillText(`${hb.botLabel || hb.name} · ${Math.round(hb.health)} HP`, tx + 9, ty + 16);
         ctx.font = "700 10px 'Segoe UI', sans-serif";
         ctx.fillStyle = "#cbd5e1";
-        ctx.fillText(`${wp}${sc ? ` · ${sc}` : ""} · Đúp chuột soi`, tx + 9, ty + 33);
+        const specHint = this.isWarGeneralMode ? "" : " · Đúp chuột soi";
+        ctx.fillText(`${wp}${sc ? ` · ${sc}` : ""}${specHint}`, tx + 9, ty + 33);
         ctx.restore();
       }
 
@@ -3291,10 +3381,24 @@
       }
       for (const a of v.allies || []) {
         const sp = this._getSmoothUnitPos(a);
-        ctx.fillStyle = this.viewOnly
-          ? this._getFactionColor(a.teamId || 1)
-          : (a.commanderId === this.myId ? this._getSquadColor(baseBotLabel(a)) : "#3b82f6");
-        ctx.fillRect(sp.x * sx - 1.5, mh - sp.y * sy - 1.5, 3, 3);
+        const mx = sp.x * sx;
+        const my = mh - sp.y * sy;
+        if (a.isWarGeneral) {
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.rotate(Math.PI * 0.25);
+          ctx.fillStyle = "#fae39c";
+          ctx.strokeStyle = "#0b1220";
+          ctx.lineWidth = 1.2;
+          ctx.fillRect(-3.2, -3.2, 6.4, 6.4);
+          ctx.strokeRect(-3.2, -3.2, 6.4, 6.4);
+          ctx.restore();
+        } else {
+          ctx.fillStyle = this.viewOnly
+            ? this._getFactionColor(a.teamId || 1)
+            : (a.commanderId === this.myId ? this._getSquadColor(baseBotLabel(a)) : "#3b82f6");
+          ctx.fillRect(mx - 1.5, my - 1.5, 3, 3);
+        }
       }
       for (const e of v.visibleEnemies || []) {
         const sp = this._getSmoothEnemyPos(e);
